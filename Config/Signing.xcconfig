@@ -1,0 +1,12 @@
+// 署名に関する設定は、このファイルだけを変えれば済むようにしています。
+
+// アプリの識別子。Xcodeで署名する場合、ほかの人と重ならない文字列に変えてください。
+// 例: com.<英数字の名前>.roombalocal
+// Sideloadly などで署名し直す場合は、変更しなくてかまいません（自動で変わります）。
+APP_BUNDLE_ID = local.roomba.controller
+
+// Apple Developer のチームID（10文字）。Xcodeの画面で選ぶ場合は空のままにします。
+DEVELOPMENT_TEAM =
+
+// アプリとウィジェットが情報を共有する領域の名前。
+APP_GROUP_ID = group.$(APP_BUNDLE_ID)

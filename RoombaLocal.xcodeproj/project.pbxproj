@@ -1,0 +1,578 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		89DE369D16676D38E9DC0EE5 /* RoombaKit in Frameworks */ = {
+			isa = PBXBuildFile;
+			productRef = 4EF7B5DF03E5CA2CB418EE63 /* RoombaKit */;
+		};
+		C3A6C16B5DF8954EB13188BA /* RoombaKit in Frameworks */ = {
+			isa = PBXBuildFile;
+			productRef = 88FA636CC1F743B8CE934756 /* RoombaKit */;
+		};
+		F18EB222066459C9CB20E9E2 /* RoombaWidget.appex in Embed Foundation Extensions */ = {
+			isa = PBXBuildFile;
+			fileRef = D232296CC76C1773782EA929 /* RoombaWidget.appex */;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		4E0F323E26F70FE97E6614CA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 66A71C36B5F8197C173A5EA4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 58E02E530B3298D197EBD1A2;
+			remoteInfo = RoombaWidget;
+		};
+		77310BA64C04A5968D435D0B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 66A71C36B5F8197C173A5EA4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 327F801F8E7024D1C82BD409;
+			remoteInfo = RoombaLocal;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		7901ECD4C2E34E9BBFCD01EB /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F18EB222066459C9CB20E9E2 /* RoombaWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		20860980293BBD0EABB2F9ED /* RoombaLocal.app */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = RoombaLocal.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		3695D3F341D5A6254A632AB2 /* README.md */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = net.daringfireball.markdown;
+			path = README.md;
+			sourceTree = "<group>";
+		};
+		4767EAEF12BB3F12BFE28AF3 /* Signing.xcconfig */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xcconfig;
+			path = Signing.xcconfig;
+			sourceTree = "<group>";
+		};
+		AC391093BE8798D8409F732D /* RoombaLocalUITests.xctest */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = RoombaLocalUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		D232296CC76C1773782EA929 /* RoombaWidget.appex */ = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = RoombaWidget.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		7EFC06681406D0FC191B1142 /* Exceptions for "App" folder in "RoombaLocal" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 327F801F8E7024D1C82BD409 /* RoombaLocal */;
+		};
+		8C29398E816D169A5C65658A /* Exceptions for "Widget" folder in "RoombaWidget" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 58E02E530B3298D197EBD1A2 /* RoombaWidget */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		2B45B3784815517A05A8C94E /* UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		7FD128942C0278A827457371 /* App */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				7EFC06681406D0FC191B1142 /* Exceptions for "App" folder in "RoombaLocal" target */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		82FF4921087161540C5DBD2E /* Widget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				8C29398E816D169A5C65658A /* Exceptions for "Widget" folder in "RoombaWidget" target */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		28AD569F4B4606BB90DADC77 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C3A6C16B5DF8954EB13188BA /* RoombaKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8E4F047833CEA1DC40A463EA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				89DE369D16676D38E9DC0EE5 /* RoombaKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AF57148A12B8661B5E136D3D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		52754553138A9E17607CC623 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				4767EAEF12BB3F12BFE28AF3 /* Signing.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		5A6D43D99A3F4C566E28BFEB /* RoombaLocal root */ = {
+			isa = PBXGroup;
+			children = (
+				3695D3F341D5A6254A632AB2 /* README.md */,
+				7FD128942C0278A827457371 /* App */,
+				82FF4921087161540C5DBD2E /* Widget */,
+				2B45B3784815517A05A8C94E /* UITests */,
+				52754553138A9E17607CC623 /* Config */,
+				F602B60E30B888954B561499 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F602B60E30B888954B561499 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				20860980293BBD0EABB2F9ED /* RoombaLocal.app */,
+				D232296CC76C1773782EA929 /* RoombaWidget.appex */,
+				AC391093BE8798D8409F732D /* RoombaLocalUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		327F801F8E7024D1C82BD409 /* RoombaLocal */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F74BA73F5140DF42F52946EB /* Build configuration list for PBXNativeTarget "RoombaLocal" */;
+			buildPhases = (
+				02CE9C2018093040CEB8A8E2 /* Sources */,
+				28AD569F4B4606BB90DADC77 /* Frameworks */,
+				72B9965C92C83AFF2F10482E /* Resources */,
+				7901ECD4C2E34E9BBFCD01EB /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F7D7269E475E8335667EBDF6 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				7FD128942C0278A827457371 /* App */,
+			);
+			name = RoombaLocal;
+			packageProductDependencies = (
+				88FA636CC1F743B8CE934756 /* RoombaKit */,
+			);
+			productName = RoombaLocal;
+			productReference = 20860980293BBD0EABB2F9ED /* RoombaLocal.app */;
+			productType = "com.apple.product-type.application";
+		};
+		58E02E530B3298D197EBD1A2 /* RoombaWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9B63201744FF4D6525E1C182 /* Build configuration list for PBXNativeTarget "RoombaWidget" */;
+			buildPhases = (
+				5FD6F8D7087A28BB34C836B7 /* Sources */,
+				8E4F047833CEA1DC40A463EA /* Frameworks */,
+				9FE196BB5539C6E0427FC28E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				82FF4921087161540C5DBD2E /* Widget */,
+			);
+			name = RoombaWidget;
+			packageProductDependencies = (
+				4EF7B5DF03E5CA2CB418EE63 /* RoombaKit */,
+			);
+			productName = RoombaWidget;
+			productReference = D232296CC76C1773782EA929 /* RoombaWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		F0C3C4B013FCD81ACEA595E5 /* RoombaLocalUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B2D3EE5D360EF6007D5341F9 /* Build configuration list for PBXNativeTarget "RoombaLocalUITests" */;
+			buildPhases = (
+				18169D59F57B113D16DC4AAF /* Sources */,
+				AF57148A12B8661B5E136D3D /* Frameworks */,
+				A934AFAFB9D5D8B66D1A4BAB /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5C95A7408F561BE909D78AFB /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				2B45B3784815517A05A8C94E /* UITests */,
+			);
+			name = RoombaLocalUITests;
+			packageProductDependencies = (
+			);
+			productName = RoombaLocalUITests;
+			productReference = AC391093BE8798D8409F732D /* RoombaLocalUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		66A71C36B5F8197C173A5EA4 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					327F801F8E7024D1C82BD409 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					58E02E530B3298D197EBD1A2 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					F0C3C4B013FCD81ACEA595E5 = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = 327F801F8E7024D1C82BD409;
+					};
+				};
+			};
+			buildConfigurationList = 9C1CB249BE4C7B01F843A41B /* Build configuration list for PBXProject "RoombaLocal" */;
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ja,
+				Base,
+			);
+			mainGroup = 5A6D43D99A3F4C566E28BFEB /* RoombaLocal root */;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				0297E0C03D8B08E71C7B496D /* XCLocalSwiftPackageReference "Packages/RoombaKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = F602B60E30B888954B561499 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				327F801F8E7024D1C82BD409 /* RoombaLocal */,
+				58E02E530B3298D197EBD1A2 /* RoombaWidget */,
+				F0C3C4B013FCD81ACEA595E5 /* RoombaLocalUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		72B9965C92C83AFF2F10482E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9FE196BB5539C6E0427FC28E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A934AFAFB9D5D8B66D1A4BAB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		02CE9C2018093040CEB8A8E2 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		18169D59F57B113D16DC4AAF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5FD6F8D7087A28BB34C836B7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5C95A7408F561BE909D78AFB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 327F801F8E7024D1C82BD409 /* RoombaLocal */;
+			targetProxy = 77310BA64C04A5968D435D0B /* PBXContainerItemProxy */;
+		};
+		F7D7269E475E8335667EBDF6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 58E02E530B3298D197EBD1A2 /* RoombaWidget */;
+			targetProxy = 4E0F323E26F70FE97E6614CA /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0114C4DDEB3E3CE94BD6ABEF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4767EAEF12BB3F12BFE28AF3 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		1CAACA136AF90D3540883794 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/RoombaLocal.entitlements;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		4537E2B46C7CC416675ED542 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Widget/RoombaWidget.entitlements;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		6ED9C5B486C77867AEA742AB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/RoombaLocal.entitlements;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		911D2D386C3F4D33E7C23D00 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = RoombaLocal;
+			};
+			name = Release;
+		};
+		9F27D364E2954534D25691C1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = Widget/RoombaWidget.entitlements;
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).widget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		DECD91B08D6370145A92A521 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_BUNDLE_ID).uitests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TEST_TARGET_NAME = RoombaLocal;
+			};
+			name = Debug;
+		};
+		E6F3DED45D6E7AB4BC263EF2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4767EAEF12BB3F12BFE28AF3 /* Signing.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		9B63201744FF4D6525E1C182 /* Build configuration list for PBXNativeTarget "RoombaWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9F27D364E2954534D25691C1 /* Debug */,
+				4537E2B46C7CC416675ED542 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9C1CB249BE4C7B01F843A41B /* Build configuration list for PBXProject "RoombaLocal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0114C4DDEB3E3CE94BD6ABEF /* Debug */,
+				E6F3DED45D6E7AB4BC263EF2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		B2D3EE5D360EF6007D5341F9 /* Build configuration list for PBXNativeTarget "RoombaLocalUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DECD91B08D6370145A92A521 /* Debug */,
+				911D2D386C3F4D33E7C23D00 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F74BA73F5140DF42F52946EB /* Build configuration list for PBXNativeTarget "RoombaLocal" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6ED9C5B486C77867AEA742AB /* Debug */,
+				1CAACA136AF90D3540883794 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		0297E0C03D8B08E71C7B496D /* XCLocalSwiftPackageReference "Packages/RoombaKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/RoombaKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4EF7B5DF03E5CA2CB418EE63 /* RoombaKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0297E0C03D8B08E71C7B496D /* XCLocalSwiftPackageReference "Packages/RoombaKit" */;
+			productName = RoombaKit;
+		};
+		88FA636CC1F743B8CE934756 /* RoombaKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 0297E0C03D8B08E71C7B496D /* XCLocalSwiftPackageReference "Packages/RoombaKit" */;
+			productName = RoombaKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 66A71C36B5F8197C173A5EA4 /* Project object */;
+}

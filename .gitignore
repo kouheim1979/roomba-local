@@ -1,0 +1,22 @@
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+.build/
+*.xcresult
+
+# 署名と配布物（秘密の情報を含むため、公開しない）
+*.ipa
+*.mobileprovision
+*.p12
+*.cer
+*.pem
+*.key
+.env*
+
+# その他
+.DS_Store
+__pycache__/
+*.pyc
