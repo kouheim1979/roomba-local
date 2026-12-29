@@ -38,16 +38,34 @@ class ScreenTestCase: XCTestCase {
     ) -> XCUIElement {
         let element = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), "「\(text)」が表示されない", file: file, line: line)
+        if !element.waitForExistence(timeout: timeout) {
+            describeScreen()
+            XCTFail("「\(text)」が表示されない", file: file, line: line)
+        }
         return element
     }
 
     func button(_ identifier: String) -> XCUIElement { app.buttons[identifier].firstMatch }
 
-    func waitUntilEnabled(_ element: XCUIElement, timeout: TimeInterval) {
+    func waitUntilEnabled(
+        _ element: XCUIElement,
+        timeout: TimeInterval,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND isEnabled == true"), object: element
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: timeout), .completed, "\(element) が使えるようにならない")
+        if XCTWaiter.wait(for: [expectation], timeout: timeout) != .completed {
+            describeScreen()
+            XCTFail("\(element) が使えるようにならない", file: file, line: line)
+        }
+    }
+
+    /// 失敗したときの手がかりに、画面に出ている文字を記録する。
+    private func describeScreen() {
+        capture("失敗-\(name.filter { $0.isLetter || $0.isNumber })")
+        let labels = app.debugDescription.matches(of: #/label: '([^']+)'/#).map { String($0.1) }
+        print("画面の文字: " + labels.joined(separator: " | "))
     }
 }

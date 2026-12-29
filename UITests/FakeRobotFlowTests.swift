@@ -3,7 +3,7 @@ import XCTest
 /// 疑似ルンバ（Tools/fake_roomba.py）を相手に、登録から操作まで通す。
 ///
 /// 相手は模擬です。実機での動作を保証するものではありません。
-/// 127.0.0.1（正常）と 127.0.0.2（証明書が期限切れ）で起動しておくこと。
+/// Tools/run_ui_tests.sh が、条件の違う3台を起動してから、この試験を始める。
 final class FakeRobotFlowTests: ScreenTestCase {
     private var isAvailable: Bool {
         ProcessInfo.processInfo.environment["FAKE_ROOMBA_AVAILABLE"] == "1"
@@ -99,5 +99,19 @@ final class FakeRobotFlowTests: ScreenTestCase {
         (consent.switches.firstMatch.exists ? consent.switches.firstMatch : consent).tap()
         waitUntilEnabled(button("trustRobot"), timeout: 5)
         finishEnrollment()
+    }
+
+    /// 標準方式ではつながらない相手でも、自動で切り替わって登録と診断まで進めること。
+    func testRobotThatNeedsLegacyEngine() throws {
+        try XCTSkipUnless(isAvailable, "疑似ルンバを起動していない")
+
+        beginEnrollment(host: "127.0.0.3")
+        finishEnrollment()
+
+        openTab("通信診断")
+        button("runDiagnostics").tap()
+        waitForText(containing: "診断結果を共有", timeout: 120)
+        waitForText(containing: "AES_128_CBC_SHA256（互換方式）", timeout: 5)
+        capture("互換方式-通信診断")
     }
 }

@@ -33,7 +33,7 @@ enum FakeRobot {
 ///
 /// 相手は模擬です。ここに合格しても、実機での動作を保証するものではありません。
 /// 環境変数 `FAKE_ROOMBA_PORT` があるときだけ実行します。
-/// 起動方法は Tools/start_fake_robots.sh を参照してください。
+/// Tools/run_kit_tests.sh が、疑似ルンバの起動から試験までをまとめて行います。
 @Suite("疑似ルンバとの通信", .serialized, .enabled(if: FakeRobot.isAvailable))
 struct FakeRobotTests {
     private let credentials = RobotCredentials(blid: TestData.blid, password: TestData.password)

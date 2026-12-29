@@ -14,7 +14,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26-intel, macos-26, xcode-27]
+        include:
+          - runner: macos-26-intel
+          - runner: macos-26
+          - runner: xcode-27
+            xcode: /Applications/Xcode_27.2.app
     timeout-minutes: 60
     env:
       OUTPUT: ${{ github.workspace }}/output
@@ -23,30 +27,33 @@ jobs:
         with:
           persist-credentials: false
       - name: 環境
+        env:
+          XCODE: ${{ matrix.xcode }}
         run: |
-          sw_vers; xcodebuild -version; swift --version; ls /Applications | grep Xcode || true
+          [ -z "$XCODE" ] || sudo xcode-select -s "$XCODE"
+          sw_vers; xcodebuild -version; swift --version
           xcrun simctl list runtimes | grep iOS || true
           mkdir -p "$OUTPUT/logs" "$OUTPUT/screenshots"
-      - name: 通信部分のビルド
-        run: |
-          set -o pipefail
-          swift build --build-tests --package-path Packages/RoombaKit -Xswiftc -continue-building-after-errors 2>&1 | tee "$OUTPUT/logs/kit-build.log" | grep -E "error|warning: |Compiling|Build complete" | grep -v "^\[" | sort -u | head -n 150
-      - name: アプリのビルド
-        if: ${{ !cancelled() }}
-        run: |
-          xcodebuild build-for-testing -project RoombaLocal.xcodeproj -scheme RoombaLocal -destination "generic/platform=iOS Simulator" -derivedDataPath "$OUTPUT/derived-ui" OTHER_SWIFT_FLAGS='$(inherited) -continue-building-after-errors' > "$OUTPUT/logs/app-build.log" 2>&1 && echo "アプリのビルド成功" || { grep -E "error:|BUILD|warning:" "$OUTPUT/logs/app-build.log" | sort -u | head -n 200; exit 1; }
-          grep -E "warning:" "$OUTPUT/logs/app-build.log" | sort -u | head -n 60 || true
       - name: 通信部分の試験（macOS）
+        run: Tools/run_kit_tests.sh mac "$OUTPUT" | grep -vE "^\[|started\.$"
+      - name: iPhone用のビルド（署名なし）
         if: ${{ !cancelled() }}
-        env:
-          FAKE_ROOMBA_PORT: "18883"
-        run: |
-          set -o pipefail
-          Tools/start_fake_robots.sh "$FAKE_ROOMBA_PORT" "$OUTPUT/logs/fake-kit"
-          swift test --package-path Packages/RoombaKit 2>&1 | tee "$OUTPUT/logs/kit-tests.log" | grep -vE "^\[|started\.$"
+        run: Tools/build_ipa.sh "$OUTPUT"
+      - name: 通信部分の試験（シミュレーター）
+        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        run: Tools/run_kit_tests.sh simulator "$OUTPUT"
       - name: 画面の試験
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
         run: Tools/run_ui_tests.sh "$OUTPUT"
+      - name: 画面の画像（縮小してログに出す）
+        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        run: |
+          cd "$OUTPUT/screenshots"
+          for f in *.png; do
+            [ -e "$f" ] || continue
+            sips -Z 1100 -s format jpeg -s formatOptions 55 "$f" --out /tmp/s.jpg >/dev/null
+            echo "SHOT-BEGIN $f"; base64 -b 3000 -i /tmp/s.jpg; echo; echo "SHOT-END"
+          done
       - name: 結果の保存
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
