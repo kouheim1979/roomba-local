@@ -22,6 +22,13 @@ jobs:
           sw_vers -productVersion; python3 --version; python3 -c 'import ssl; print(ssl.OPENSSL_VERSION)'
           swiftc -swift-version 5 .probe/probe.swift -o /tmp/probe
           python3 .probe/run.py /tmp/probe
+          echo "=== SecureTransport"
+          swiftc -swift-version 5 .probe/securetransport.swift -o /tmp/probe-st 2>/dev/null
+          /tmp/probe-st list 1 || true
+          MODES=default,rsa python3 .probe/run.py /tmp/probe-st
+          echo "=== URLSessionStreamTask"
+          swiftc -swift-version 5 .probe/stream.swift -o /tmp/probe-stream -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker .probe/Info.plist
+          MODES=default NO_ONLY=1 python3 .probe/run.py /tmp/probe-stream
       - name: iOSシミュレーターで測る
         run: |
           xcrun simctl list runtimes | grep iOS
@@ -30,3 +37,10 @@ jobs:
           xcrun simctl bootstatus "$device" -b > /dev/null
           xcrun --sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios26.0-simulator .probe/probe.swift -o /tmp/probe-sim
           python3 .probe/run.py xcrun simctl spawn "$device" /tmp/probe-sim
+          echo "=== SecureTransport"
+          xcrun --sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios26.0-simulator .probe/securetransport.swift -o /tmp/probe-st-sim 2>/dev/null
+          xcrun simctl spawn "$device" /tmp/probe-st-sim list 1 || true
+          MODES=default,rsa python3 .probe/run.py xcrun simctl spawn "$device" /tmp/probe-st-sim
+          echo "=== URLSessionStreamTask"
+          xcrun --sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios26.0-simulator .probe/stream.swift -o /tmp/probe-stream-sim -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker .probe/Info.plist
+          MODES=default NO_ONLY=1 python3 .probe/run.py xcrun simctl spawn "$device" /tmp/probe-stream-sim

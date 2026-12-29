@@ -6,6 +6,7 @@ from pathlib import Path
 
 NAMES = {0x003C: "RSA_AES128_CBC_SHA256", 0x003D: "RSA_AES256_CBC_SHA256", 0x002F: "RSA_AES128_CBC_SHA", 0x0035: "RSA_AES256_CBC_SHA", 0x009C: "RSA_AES128_GCM_SHA256", 0x009D: "RSA_AES256_GCM_SHA384", 0x000A: "RSA_3DES_CBC_SHA"}
 OPENSSL = {"AES128-SHA256": 0x003C, "AES256-SHA256": 0x003D, "AES128-SHA": 0x002F, "AES256-SHA": 0x0035, "AES128-GCM-SHA256": 0x009C, "AES256-GCM-SHA384": 0x009D}
+MODES = os.environ.get("MODES", "default,rsa,legacy,compat").split(",")
 command = sys.argv[1:]   # 例: ./probe  /  xcrun simctl spawn <udid> ./probe-sim
 
 
@@ -48,7 +49,7 @@ def handshake(chain, key, cipher, mode):
     return result
 
 
-for mode in ("default", "rsa", "legacy", "compat"):
+for mode in MODES:
     found = hello(mode)
     suites = found.get("suites", [])
     print(f"[ClientHello {mode}] {found.get('size')} bytes, {len(suites)}種:", " ".join(f"{s:04X}" for s in suites), found.get("error", ""))
@@ -56,4 +57,4 @@ for mode in ("default", "rsa", "legacy", "compat"):
 with tempfile.TemporaryDirectory() as folder:
     chain, key = fake_roomba.make_certificates(Path(folder), fake_roomba.DUMMY_BLID, "valid")
     for cipher, number in OPENSSL.items():
-        print(f"[接続 {cipher:18}]", " / ".join(f"{mode}: {handshake(chain, key, cipher, mode)}" for mode in ("default", "rsa", "legacy", f"only-{number:04X}")))
+        print(f"[接続 {cipher:18}]", " / ".join(f"{mode}: {handshake(chain, key, cipher, mode)}" for mode in (*MODES, *([] if os.environ.get("NO_ONLY") else [f"only-{number:04X}"]))))
