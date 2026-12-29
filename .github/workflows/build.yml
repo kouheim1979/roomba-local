@@ -2,7 +2,7 @@ name: ビルドと試験
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci-dev]
   workflow_dispatch:
 
 permissions:
@@ -26,11 +26,17 @@ jobs:
         run: python3 Tools/privacy_check.py --history
 
   build:
-    name: ビルドと試験
+    name: ビルドと試験（${{ matrix.runner }}）
     needs: privacy
     # GitHubの標準ランナー。公開リポジトリでは無料で使える。
     # 名前の最後に -xlarge や -large が付くものは有料なので使わないこと。
-    runs-on: xcode-27
+    #   macos-26 … Xcode 26 と iOS 26 のシミュレーター
+    #   xcode-27 … Xcode 27 と iOS 27 のシミュレーター（混雑で始まらないことがある）
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
     timeout-minutes: 60
     env:
       OUTPUT: ${{ github.workspace }}/output
@@ -64,7 +70,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: RoombaLocal
+          name: RoombaLocal-${{ matrix.runner }}
           path: |
             output/RoombaLocal-unsigned.ipa
             output/screenshots
