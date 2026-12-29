@@ -2,7 +2,7 @@ name: ビルドと試験
 
 on:
   push:
-    branches: [main, ci-dev]
+    branches: [main, ci-build]
   workflow_dispatch:
 
 permissions:

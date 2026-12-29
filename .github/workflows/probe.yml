@@ -1,0 +1,32 @@
+name: 暗号方式の調査
+on:
+  push:
+    branches: [ci-dev]
+    paths: [".probe/**", ".github/workflows/probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: macOSで測る
+        run: |
+          sw_vers -productVersion; python3 --version; python3 -c 'import ssl; print(ssl.OPENSSL_VERSION)'
+          swiftc -swift-version 5 .probe/probe.swift -o /tmp/probe
+          python3 .probe/run.py /tmp/probe
+      - name: iOSシミュレーターで測る
+        run: |
+          xcrun simctl list runtimes | grep iOS
+          device="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; k=sorted(x for x in d if "iOS-" in x and d[x])[-1]; print(k, file=sys.stderr); print([x for x in d[k] if x["name"].startswith("iPhone")][0]["udid"])')"
+          xcrun simctl boot "$device" || true
+          xcrun simctl bootstatus "$device" -b > /dev/null
+          xcrun --sdk iphonesimulator swiftc -swift-version 5 -target arm64-apple-ios26.0-simulator .probe/probe.swift -o /tmp/probe-sim
+          python3 .probe/run.py xcrun simctl spawn "$device" /tmp/probe-sim
