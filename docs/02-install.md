@@ -18,7 +18,7 @@
 
 1. PCのブラウザーでGitHubにログインし、このリポジトリの「Actions」を開く。
 2. 「ビルドと試験」の、いちばん上にある緑のチェックの実行を開く。
-3. ページ下の「Artifacts」から `RoombaLocal` をダウンロードし、展開する。
+3. ページ下の「Artifacts」から `RoombaLocal-xcode-27` をダウンロードし、展開する。ない場合は `RoombaLocal-macos-26` でもよい。
 4. 中の `RoombaLocal-unsigned.ipa` を使う。
 
 保存期間は30日です。なくなっていたら、「Actions」→「ビルドと試験」→「Run workflow」で作り直せます。

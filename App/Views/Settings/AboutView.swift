@@ -48,7 +48,11 @@ struct AcknowledgementsView: View {
         Project(id: "rest980", license: "MIT License", use: "操作の種類と状態の項目", url: URL(string: "https://github.com/koalazak/rest980")),
         Project(id: "roombapy", license: "MIT License", use: "状態の意味、エラー番号の対応、960・980の注意点", url: URL(string: "https://github.com/pschmitt/roombapy")),
         Project(id: "Roomba980-Python", license: "MIT License", use: "認証情報の電文の長さ、エラー番号の対応", url: URL(string: "https://github.com/NickWaterton/Roomba980-Python")),
-        Project(id: "Home Assistant（roomba連携）", license: "Apache License 2.0", use: "面積の単位、帰還の前に一時停止する手順", url: URL(string: "https://www.home-assistant.io/integrations/roomba/"))
+        Project(id: "Home Assistant（roomba連携）", license: "Apache License 2.0", use: "面積の単位、帰還の前に一時停止する手順", url: URL(string: "https://www.home-assistant.io/integrations/roomba/")),
+        Project(id: "Roomba+（ha_roomba_plus）", license: "MIT License", use: "980の接続時間、開始できない理由の番号、履歴の数え方の注意点", url: URL(string: "https://github.com/johnnyh1975/ha_roomba_plus")),
+        Project(id: "asnowfix/home-automation", license: "Mozilla Public License 2.0", use: "切断直後に接続を断られる時間の実測", url: URL(string: "https://github.com/asnowfix/home-automation")),
+        Project(id: "irobot-mcp", license: "MIT License", use: "本体が選んだ暗号方式の実測", url: URL(string: "https://github.com/caffeinum/irobot-mcp")),
+        Project(id: "Roomba-900-Local-Connect", license: "READMEにMITとの記載", use: "純正アプリが接続中に出るエラーの種類", url: URL(string: "https://github.com/L4DK/Roomba-900-Local-Connect"))
     ]
 
     var body: some View {

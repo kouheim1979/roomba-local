@@ -118,9 +118,9 @@ final class SecureChannel: @unchecked Sendable {
 
     private func finish(_ failure: ConnectionFailure) {
         guard !isClosed else { return }
-        let handler = handler
+        let notify = handler
         cancel()
-        handler?(.closed(failure))
+        notify?(.closed(failure))
     }
 
     // MARK: 送信
