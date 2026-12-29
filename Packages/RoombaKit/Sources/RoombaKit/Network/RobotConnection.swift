@@ -1,5 +1,4 @@
 import Foundation
-import Network
 
 /// 接続先。
 public struct RobotEndpoint: Sendable, Equatable, Hashable, Codable {
@@ -22,6 +21,8 @@ public final class RobotConnection: @unchecked Sendable {
     public enum Event: Sendable {
         /// ローカルネットワークの許可を待っている。
         case waitingForPermission
+        /// 本体の証明書が届いた。使ってよいかは、まだ判定していない。
+        case certificate(CertificateSummary)
         /// 証明書を確認し、暗号化通信が成立した。
         case secured(TLSDetails)
         /// 認証を通り、指令を送れる状態になった。
@@ -41,12 +42,13 @@ public final class RobotConnection: @unchecked Sendable {
     private let eventSink: AsyncStream<Event>.Continuation
     private let queue: DispatchQueue
     private let credentials: RobotCredentials
-    private let inspector: TLSInspector
-    private let connection: NWConnection?
+    private let channel: SecureChannel
 
     private var phase = Phase.idle
+    private var hasCertificate = false
     private var decoder = MQTTStreamDecoder()
     private var deadline: DispatchWorkItem?
+    private var linkDeadline: DispatchWorkItem?
     private var keepAliveTimer: (any DispatchSourceTimer)?
     private var lastInboundAt = DispatchTime.now()
 
@@ -55,26 +57,29 @@ public final class RobotConnection: @unchecked Sendable {
     private static let permissionTimeout: TimeInterval = 90
     private static let loginTimeout: TimeInterval = 20
     private static let keepAliveSeconds: UInt16 = 60
-    private static let pingInterval: TimeInterval = 30
-    private static let silenceLimit: TimeInterval = 100
+    /// 生存確認の間隔。960は状態も約22秒おきに送ってくる。
+    private static let pingInterval: TimeInterval = 20
+    /// 生存確認に3回続けて返事がなければ、切れたとみなす。
+    private static let silenceLimit: TimeInterval = 65
+    /// iPhone側の経路が失われたあと、戻るのを待つ時間。
+    private static let linkGrace: TimeInterval = 8
 
-    public init(endpoint: RobotEndpoint, credentials: RobotCredentials, policy: CertificatePolicy) {
+    public init(
+        endpoint: RobotEndpoint,
+        credentials: RobotCredentials,
+        policy: CertificatePolicy,
+        engine: TLSEngine = .modern
+    ) {
         let queue = DispatchQueue(label: "RoombaLocal.connection", qos: .userInitiated)
-        let inspector = TLSInspector(policy: policy)
         let (stream, continuation) = AsyncStream<Event>.makeStream()
-
         self.credentials = credentials
         self.queue = queue
-        self.inspector = inspector
         events = stream
         eventSink = continuation
-        connection = NWEndpoint.robot(host: endpoint.host, port: endpoint.port).map {
-            NWConnection(to: $0, using: inspector.makeParameters(queue: queue))
-        }
+        channel = SecureChannel(endpoint: endpoint, engine: engine, policy: policy, queue: queue)
     }
 
     deinit {
-        connection?.cancel()
         eventSink.finish()
     }
 
@@ -83,16 +88,9 @@ public final class RobotConnection: @unchecked Sendable {
     public func start() {
         queue.async { [self] in
             guard phase == .idle else { return }
-            guard let connection else {
-                finish(.noResponse)
-                return
-            }
             phase = .connecting
-            arm(after: Self.secureTimeout) { $0.inspector.certificate == nil ? .noResponse : .tlsStalled }
-            connection.stateUpdateHandler = { [weak self] state in
-                self?.connectionChanged(to: state)
-            }
-            connection.start(queue: queue)
+            arm(after: Self.secureTimeout) { $0.hasCertificate ? .tlsStalled : .noResponse }
+            channel.start { [weak self] in self?.handle($0) }
         }
     }
 
@@ -102,24 +100,16 @@ public final class RobotConnection: @unchecked Sendable {
     public func disconnect() async {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async { [self] in
-                guard let connection, phase == .loggingIn || phase == .online else {
+                guard phase == .loggingIn || phase == .online else {
                     finish(nil)
                     done.resume()
                     return
                 }
                 phase = .closing
-                connection.send(
-                    content: MQTTEncoder.disconnect(),
-                    contentContext: .finalMessage,
-                    isComplete: true,
-                    completion: .contentProcessed { [self] _ in
-                        // 送り出しが終わる前に閉じないよう、少しだけ待つ。
-                        queue.asyncAfter(deadline: .now() + 0.2) { [self] in
-                            finish(nil)
-                            done.resume()
-                        }
-                    }
-                )
+                channel.close(sending: MQTTEncoder.disconnect()) { [self] in
+                    finish(nil)
+                    done.resume()
+                }
             }
         }
     }
@@ -139,59 +129,50 @@ public final class RobotConnection: @unchecked Sendable {
     private func publish(topic: String, payload: Data) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
             queue.async { [self] in
-                guard let connection, phase == .online else {
+                guard phase == .online else {
                     done.resume(throwing: ConnectionFailure.notConnected)
                     return
                 }
-                connection.send(
-                    content: MQTTEncoder.publish(topic: topic, payload: payload),
-                    completion: .contentProcessed { error in
-                        if let error {
-                            done.resume(throwing: ConnectionFailure(error))
-                        } else {
-                            done.resume()
-                        }
+                channel.send(MQTTEncoder.publish(topic: topic, payload: payload)) { failure in
+                    if let failure {
+                        done.resume(throwing: failure)
+                    } else {
+                        done.resume()
                     }
-                )
+                }
             }
         }
     }
 
     // MARK: 接続の経過
 
-    private func connectionChanged(to state: NWConnection.State) {
-        guard phase != .closed else { return }
-        switch state {
-        case .waiting(let error):
-            if connection?.currentPath?.unsatisfiedReason == .localNetworkDenied {
-                // 初回は許可の確認画面が出ている。許可されると自動でつながる。
-                eventSink.yield(.waitingForPermission)
-                arm(after: Self.permissionTimeout) { _ in .localNetworkDenied }
-            } else {
-                finish(inspector.explain(error))
-            }
-        case .failed(let error):
-            finish(inspector.explain(error))
-        case .ready:
-            beginLogin()
-        case .cancelled:
-            finish(nil)
-        default:
-            break
+    private func handle(_ event: SecureChannel.Event) {
+        guard phase != .closed, phase != .closing else { return }
+        switch event {
+        case .waitingForPermission:
+            eventSink.yield(.waitingForPermission)
+            arm(after: Self.permissionTimeout) { _ in .localNetworkDenied }
+        case .certificate(let certificate):
+            hasCertificate = true
+            eventSink.yield(.certificate(certificate))
+        case .secured(let details):
+            beginLogin(details)
+        case .received(let data):
+            lastInboundAt = .now()
+            decoder.append(data)
+            handleBufferedPackets()
+        case .linkUsable(let isUsable):
+            linkChanged(isUsable: isUsable)
+        case .closed(let failure):
+            finish(phase == .loggingIn && failure == .closedByRobot ? .loginUnanswered : failure)
         }
     }
 
-    private func beginLogin() {
-        guard phase == .connecting, let connection else { return }
-        guard let details = inspector.details(of: connection) else {
-            // 証明書の確認を通らずに成立した通信は使わない。
-            finish(.certificateRejected(.unreadable))
-            return
-        }
+    private func beginLogin(_ details: TLSDetails) {
+        guard phase == .connecting else { return }
         phase = .loggingIn
         eventSink.yield(.secured(details))
         arm(after: Self.loginTimeout) { _ in .loginUnanswered }
-        receiveNext()
         transmit(
             MQTTEncoder.connect(
                 clientID: credentials.blid,
@@ -202,28 +183,19 @@ public final class RobotConnection: @unchecked Sendable {
         )
     }
 
-    private func receiveNext() {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
-            [weak self] data, _, isComplete, error in
-            guard let self, phase != .closed else { return }
-            if let data, !data.isEmpty {
-                lastInboundAt = .now()
-                decoder.append(data)
-                handleBufferedPackets()
-            }
-            if let error {
-                finish(phase == .loggingIn ? .loginUnanswered : inspector.explain(error))
-            } else if isComplete {
-                finish(phase == .loggingIn ? .loginUnanswered : .closedByRobot)
-            } else {
-                receiveNext()
-            }
-        }
+    /// Wi-Fiが切れたときは、返事が来なくなるのを待たずに見切りをつける。
+    private func linkChanged(isUsable: Bool) {
+        linkDeadline?.cancel()
+        linkDeadline = nil
+        guard !isUsable, phase == .loggingIn || phase == .online else { return }
+        let item = DispatchWorkItem { [weak self] in self?.finish(.wifiUnavailable) }
+        linkDeadline = item
+        queue.asyncAfter(deadline: .now() + Self.linkGrace, execute: item)
     }
 
     private func handleBufferedPackets() {
         do {
-            while phase != .closed, let packet = try decoder.nextPacket() {
+            while phase == .loggingIn || phase == .online, let packet = try decoder.nextPacket() {
                 handle(packet)
             }
         } catch {
@@ -256,10 +228,10 @@ public final class RobotConnection: @unchecked Sendable {
     }
 
     private func transmit(_ data: Data) {
-        connection?.send(content: data, completion: .contentProcessed { [weak self] error in
-            guard let self, let error, phase != .closing else { return }
-            finish(phase == .loggingIn ? .loginUnanswered : ConnectionFailure(error))
-        })
+        channel.send(data) { [weak self] failure in
+            guard let self, let failure, phase != .closing else { return }
+            finish(phase == .loggingIn ? .loginUnanswered : failure)
+        }
     }
 
     private func startKeepAlive() {
@@ -299,10 +271,11 @@ public final class RobotConnection: @unchecked Sendable {
         phase = .closed
         deadline?.cancel()
         deadline = nil
+        linkDeadline?.cancel()
+        linkDeadline = nil
         keepAliveTimer?.cancel()
         keepAliveTimer = nil
-        connection?.stateUpdateHandler = nil
-        connection?.cancel()
+        channel.cancel()
         eventSink.yield(.closed(wasClosing ? nil : failure))
         eventSink.finish()
     }

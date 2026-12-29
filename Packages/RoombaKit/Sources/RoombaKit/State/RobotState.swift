@@ -56,6 +56,20 @@ public struct RobotState: Sendable, Equatable {
         RobotActivity(mission: mission, batteryPercent: batteryPercent)
     }
 
+    /// 運転状態に添える、本体が報告した時間の目安。なければ nil。
+    public var timeNote: String? {
+        switch activity {
+        case .paused:
+            mission?.minutesUntilExpiry.map {
+                "一時停止が長く続くと清掃は取り消されます（本体の報告で約\($0)分）"
+            }
+        case .rechargingMidMission:
+            mission?.minutesUntilResume.map { "清掃の再開まで約\($0)分（本体の報告）" }
+        default:
+            nil
+        }
+    }
+
     public var lastCommand: ReportedCommand? {
         guard let value = reported["lastCommand"],
               let command = value["command"]?.stringValue
@@ -124,6 +138,10 @@ public struct MissionStatus: Sendable, Equatable {
     public let initiator: String?
     /// 開始時刻。本体が 0 を返す場合は nil。
     public let startedAt: Date?
+    /// 一時停止がこのまま続くと、清掃が取り消されるまでの時間（分）。
+    public let minutesUntilExpiry: Int?
+    /// 途中充電が終わり、清掃を再開するまでの時間（分）。
+    public let minutesUntilResume: Int?
 
     init?(_ json: JSONValue?) {
         guard let json, let phase = json["phase"]?.stringValue else { return nil }
@@ -138,6 +156,8 @@ public struct MissionStatus: Sendable, Equatable {
         startedAt = json["mssnStrtTm"]?.doubleValue.flatMap {
             $0 > 0 ? Date(timeIntervalSince1970: $0) : nil
         }
+        minutesUntilExpiry = json["expireM"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
+        minutesUntilResume = json["rechrgM"]?.intValue.flatMap { $0 > 0 ? $0 : nil }
     }
 
     /// 清掃の途中か（一時停止・途中充電を含む）。
@@ -193,12 +213,6 @@ public struct LifetimeCounters: Sendable, Equatable, Codable {
     /// 回数と時間の両方がそろっているか。
     public var isComplete: Bool {
         missions != nil && totalMinutes != nil && areaHundredSquareFeet != nil
-    }
-
-    /// 結果（完了・中止・失敗）が出た清掃の合計。
-    var finishedMissions: Int? {
-        guard let completed, let cancelled, let failed else { return nil }
-        return completed + cancelled + failed
     }
 
     public var totalAreaSquareMeters: Double? {

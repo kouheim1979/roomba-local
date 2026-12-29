@@ -47,7 +47,7 @@ struct EnrollmentView: View {
         .interactiveDismissDisabled(model.isWorking)
         .task { await app.pauseConnection() }
         .onDisappear {
-            model.stopScan()
+            model.close()
             app.resumeConnection()
         }
     }
@@ -168,6 +168,16 @@ private struct CredentialsStep: View {
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
+        }
+
+        if model.isPreparing {
+            Section {
+                HStack {
+                    Text("本体につながるか確かめています…").foregroundStyle(.secondary)
+                    Spacer()
+                    ProgressView()
+                }
+            }
         }
 
         switch model.method {

@@ -10,6 +10,8 @@ final class RobotSession {
         case idle
         case waitingForPermission
         case connecting
+        /// 切断の直後などで、本体が次の接続を受け付けるのを待っている。
+        case settling
         /// 認証は済み、最初の状態データを待っている。
         case waitingForStatus
         case online
@@ -34,22 +36,34 @@ final class RobotSession {
     private(set) var nextRetryAt: Date?
     /// 指令とは別に、操作の途中経過として見せる文。
     private(set) var operationNote: String?
+    /// IPアドレスの変更に合わせて、登録を書き換えたか。
+    private(set) var didFollowAddressChange = false
 
+    /// 実際につなぐ相手。探し直したアドレスや切り替えた方式は、証明書で本人と
+    /// 確かめられてから `profile` に書き込む。
+    private var target: RobotProfile
     private var connection: (any RobotLink)?
+    /// `connection` を作り直した回数。古い接続の後片づけが、新しい接続に触れないために使う。
+    private var connectionCount = 0
     private var supervisor: Task<Void, Never>?
-    private let makeLink: @MainActor (RobotProfile) throws -> any RobotLink
-    private let onUpdate: @MainActor (RobotSession) -> Void
+    private let services: Services
 
-    init(
-        profile: RobotProfile,
-        records: RobotRecords,
-        makeLink: @escaping @MainActor (RobotProfile) throws -> any RobotLink,
-        onUpdate: @escaping @MainActor (RobotSession) -> Void
-    ) {
+    /// 外とのやりとり。実機とデモで入れ替える。
+    struct Services {
+        var makeLink: @MainActor (RobotProfile) throws -> any RobotLink
+        /// 本体のいまのIPアドレスを探す。見つからなければ nil。
+        var locate: @MainActor (RobotProfile) async -> String?
+        /// 状態を受信するたびに呼ぶ。
+        var didUpdate: @MainActor (RobotSession) -> Void
+        /// アドレスや暗号化の方式を覚え直したときに呼ぶ。
+        var didChangeProfile: @MainActor (RobotProfile) -> Void
+    }
+
+    init(profile: RobotProfile, records: RobotRecords, services: Services) {
         self.profile = profile
         self.records = records
-        self.makeLink = makeLink
-        self.onUpdate = onUpdate
+        self.services = services
+        target = profile
     }
 
     // MARK: 表示用
@@ -59,7 +73,7 @@ final class RobotSession {
     var health: Health {
         switch link {
         case .online: .good
-        case .connecting, .waitingForStatus, .waitingForPermission: .pending
+        case .connecting, .settling, .waitingForStatus, .waitingForPermission: .pending
         case .idle, .failed: .bad
         }
     }
@@ -69,6 +83,7 @@ final class RobotSession {
         case .idle: "オフライン"
         case .waitingForPermission: "許可を待っています"
         case .connecting: "接続しています"
+        case .settling: "本体の準備を待っています"
         case .waitingForStatus: "接続済み・状態を待っています"
         case .online: "オンライン"
         case .failed: "オフライン"
@@ -116,62 +131,109 @@ final class RobotSession {
 
     func update(profile: RobotProfile) {
         self.profile = profile
+        target = profile
+        didFollowAddressChange = false
     }
 
+    /// 切れるたびに `ReconnectPolicy` の判断に従ってつなぎ直す。
     private func superviseConnection() async {
-        var attempt = 0
+        var policy = ReconnectPolicy()
         while !Task.isCancelled {
             nextRetryAt = nil
-            let started = Date.now
-            let failure = await runOnce()
+            let end = await runOnce()
             if Task.isCancelled { return }
 
-            // 直前の接続が長く続いていたなら、待ち時間を最初に戻す。
-            if Date.now.timeIntervalSince(started) > 120 { attempt = 0 }
-            attempt += 1
-
-            let reason = failure ?? .closedByRobot
-            link = .failed(reason)
-            guard reason.isRetryable else {
+            let reason = interpret(end.failure)
+            switch policy.next(after: reason, secondsOnline: end.secondsOnline) {
+            case .stop(let final):
+                link = .failed(final)
                 supervisor = nil
                 return
-            }
-            let delay = min(60, pow(2, Double(min(attempt, 6))))
-            nextRetryAt = .now.addingTimeInterval(delay)
-            do {
-                try await Task.sleep(for: .seconds(delay))
-            } catch {
-                return
+            case .waitForNetwork:
+                link = .failed(.wifiUnavailable)
+                await LocalLink.waitUntilAvailable()
+            case .retry(let plan):
+                link = plan.isQuiet ? .settling : .failed(reason)
+                if plan.switchesEngine { target.tlsEngine = (target.tlsEngine ?? .modern).alternative }
+                if plan.looksUpAddress { await lookUpAddress() }
+                await wait(for: plan)
             }
         }
     }
 
+    private func interpret(_ failure: ConnectionFailure?) -> ConnectionFailure {
+        if case .certificateRejected = failure, target.host != profile.host {
+            // 探し直して見つけた相手が別人だった。登録済みのアドレスに戻して続ける。
+            target.host = profile.host
+            return .noResponse
+        }
+        return failure ?? .closedByRobot
+    }
+
+    /// ルーターが本体に別のIPアドレスを割り当てていないか探す。
+    ///
+    /// ここで見つけた相手は名乗っているだけなので、まだ信用しない。
+    /// 接続するときに証明書の指紋を照合し、一致したら登録を書き換える。
+    private func lookUpAddress() async {
+        if let host = await services.locate(profile), !Task.isCancelled { target.host = host }
+    }
+
+    /// 証明書で本人と確かめられた接続先と方式を、次回のために覚える。
+    private func remember(_ details: TLSDetails) {
+        guard target.host != profile.host || details.engine != profile.tlsEngine else { return }
+        if target.host != profile.host { didFollowAddressChange = true }
+        profile.host = target.host
+        profile.tlsEngine = details.engine
+        target.tlsEngine = details.engine
+        services.didChangeProfile(profile)
+    }
+
+    /// 決められた時間だけ待つ。Wi-Fiが切れて戻ったときは、早めに切り上げる。
+    private func wait(for plan: ReconnectPolicy.Plan) async {
+        if !plan.isQuiet { nextRetryAt = .now.addingTimeInterval(plan.delay) }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { try? await Task.sleep(for: .seconds(plan.delay)) }
+            group.addTask { await LocalLink.waitForRecovery() }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     /// 1回つなぎ、切れるまで受信し続ける。
-    private func runOnce() async -> ConnectionFailure? {
+    ///
+    /// - Returns: 切れた理由と、ログインしていた秒数（ログインできなければ nil）。
+    private func runOnce() async -> (failure: ConnectionFailure?, secondsOnline: TimeInterval?) {
         state = RobotState()
         tls = nil
         link = .connecting
 
         let connection: any RobotLink
         do {
-            connection = try makeLink(profile)
+            connection = try services.makeLink(target)
         } catch let failure as ConnectionFailure {
-            return failure
+            return (failure, nil)
         } catch {
-            return .other(error.localizedDescription)
+            return (.other(error.localizedDescription), nil)
         }
         self.connection = connection
+        connectionCount += 1
+        let number = connectionCount
         connection.start()
 
         var failure: ConnectionFailure?
+        var loggedInAt: Date?
         for await event in connection.events {
             switch event {
             case .waitingForPermission:
                 link = .waitingForPermission
+            case .certificate:
+                break
             case .secured(let details):
                 tls = details
                 link = .connecting
+                remember(details)
             case .loggedIn:
+                loggedInAt = .now
                 link = .waitingForStatus
                 records.connectionOpened()
             case .received(_, let payload):
@@ -182,10 +244,12 @@ final class RobotSession {
         }
 
         records.connectionClosed()
-        // 切断をまたいで指令を送り直すことはしない。結果は「不明」とする。
-        latestCommand?.markInterrupted()
-        self.connection = nil
-        return failure
+        if number == connectionCount {
+            // 切断をまたいで指令を送り直すことはしない。結果は「不明」とする。
+            latestCommand?.markInterrupted()
+            self.connection = nil
+        }
+        return (failure, loggedInAt.map { Date.now.timeIntervalSince($0) })
     }
 
     private func receive(_ payload: Data) {
@@ -195,7 +259,7 @@ final class RobotSession {
         latestCommand?.observe(state, updatedKeys: updatedKeys, at: now)
         if link == .waitingForStatus, state.hasCoreStatus { link = .online }
         records.record(state, robotName: displayName, isDemo: profile.isDemo, at: now)
-        onUpdate(self)
+        services.didUpdate(self)
     }
 
     // MARK: 操作
@@ -276,7 +340,7 @@ final class RobotSession {
         while Date.now < deadline {
             switch link {
             case .online: return true
-            case .failed(let failure) where !failure.isRetryable: return false
+            case .failed(let failure) where !failure.isTemporary: return false
             default: break
             }
             guard (try? await Task.sleep(for: .milliseconds(200))) != nil else { return false }

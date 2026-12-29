@@ -107,7 +107,7 @@ private struct ConnectionDetailSection: View {
             LabeledContent("接続", value: session.linkTitle)
             LabeledContent("最終通信", value: session.lastReceivedAt.map { Formatting.moment($0, includesSeconds: true) } ?? "まだありません")
             if let tls = session.tls {
-                LabeledContent("暗号化", value: tls.protocolName)
+                LabeledContent("暗号化", value: "\(tls.protocolName)（\(tls.engine.title)）")
                 VStack(alignment: .leading, spacing: 2) {
                     Text("暗号方式")
                     Text(tls.cipherName)

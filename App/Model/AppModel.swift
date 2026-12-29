@@ -73,12 +73,12 @@ final class AppModel {
         if profile.isDemo {
             records.loadSamples(missions: DemoSamples.missions(), battery: DemoSamples.battery())
         }
-        session = RobotSession(
-            profile: profile,
-            records: records,
+        session = RobotSession(profile: profile, records: records, services: .init(
             makeLink: { try Self.makeLink(for: $0) },
-            onUpdate: { [weak self] in self?.sessionDidUpdate($0) }
-        )
+            locate: { await Self.locate($0) },
+            didUpdate: { [weak self] in self?.sessionDidUpdate($0) },
+            didChangeProfile: { [weak self] in self?.store($0) }
+        ))
     }
 
     private static func makeLink(for profile: RobotProfile) throws -> any RobotLink {
@@ -87,8 +87,23 @@ final class AppModel {
             throw ConnectionFailure.other("認証情報が見つかりません。登録し直してください")
         }
         return RobotConnection(
-            endpoint: profile.endpoint, credentials: secret.credentials, policy: secret.policy
+            endpoint: profile.endpoint,
+            credentials: secret.credentials,
+            policy: secret.policy,
+            engine: profile.tlsEngine ?? .modern
         )
+    }
+
+    private static func locate(_ profile: RobotProfile) async -> String? {
+        guard !profile.isDemo, let secret = try? KeychainStore.load(for: profile.id) else { return nil }
+        return await LocalNetworkScanner.locate(blid: secret.credentials.blid)?.address
+    }
+
+    /// 接続中にわかった変更を保存する。接続はそのまま続ける。
+    private func store(_ profile: RobotProfile) {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[index] = profile
+        saveProfiles()
     }
 
     func select(_ profile: RobotProfile) async {

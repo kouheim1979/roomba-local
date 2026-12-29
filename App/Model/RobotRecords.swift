@@ -29,11 +29,10 @@ final class RobotRecords {
     // MARK: 接続に合わせた記録
 
     func connectionOpened() {
-        add(archive.tracker.connectionOpened())
+        archive.tracker.connectionOpened()
     }
 
     func connectionClosed() {
-        add(archive.tracker.connectionClosed())
         saveNow()
     }
 
@@ -69,9 +68,16 @@ final class RobotRecords {
         }
     }
 
+    /// 記録を加える。あとから結果がわかった記録は、同じ記録を置き換える。
     private func add(_ records: [MissionRecord]) {
         guard !records.isEmpty else { return }
-        archive.missions.append(contentsOf: records)
+        for record in records {
+            if let index = archive.missions.firstIndex(where: { $0.id == record.id }) {
+                archive.missions[index] = record
+            } else {
+                archive.missions.append(record)
+            }
+        }
         archive.missions.sort { $0.sortDate > $1.sortDate }
         if archive.missions.count > Self.maximumMissions {
             archive.missions.removeLast(archive.missions.count - Self.maximumMissions)

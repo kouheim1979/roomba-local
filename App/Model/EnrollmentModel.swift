@@ -39,7 +39,11 @@ final class EnrollmentModel {
     var method = Method.homeButton
     var manualBLID = ""
     var manualPassword = ""
+    /// 本体とつながるか、どの暗号化の仕組みを使うかを、先に確かめている間だけ true。
+    private(set) var isPreparing = false
     private var credentials: RobotCredentials?
+    private var engine: TLSEngine?
+    private var preparation: Task<Void, Never>?
 
     // 3. 証明書
     private(set) var certificate: CertificateSummary?
@@ -93,9 +97,8 @@ final class EnrollmentModel {
         stopScan()
         self.robot = robot
         host = robot.address
-        problem = nil
         displayName = robot.name ?? "ルンバ"
-        step = .credentials
+        beginCredentials()
     }
 
     func chooseManualHost() async {
@@ -116,9 +119,45 @@ final class EnrollmentModel {
                 robot = nil
                 host = address
                 displayName = "ルンバ"
-                step = .credentials
+                beginCredentials()
             }
         }
+    }
+
+    /// 認証情報の手順へ進む。
+    ///
+    /// HOMEボタンを押してから慌てなくて済むよう、つながるかどうかと、
+    /// 使える暗号化の仕組みを、案内を読んでいる間に確かめておく。
+    private func beginCredentials() {
+        problem = nil
+        step = .credentials
+        engine = nil
+        isPreparing = true
+        preparation?.cancel()
+        let endpoint = RobotEndpoint(host: host)
+        preparation = Task {
+            do {
+                let inspection = try await RobotEnrollment.inspect(endpoint)
+                engine = inspection.tls.engine
+            } catch RobotEnrollment.Failure.connection(let failure) {
+                problem = Problem(title: failure.title, advice: failure.advice)
+            } catch {
+                // 画面を閉じたときの取り消しなので、何も表示しない。
+            }
+            if !Task.isCancelled { isPreparing = false }
+        }
+    }
+
+    private func stopPreparing() {
+        preparation?.cancel()
+        preparation = nil
+        isPreparing = false
+    }
+
+    /// 画面を閉じるとき。通信の途中なら打ち切る。
+    func close() {
+        stopScan()
+        stopPreparing()
     }
 
     // MARK: 2. 認証情報
@@ -126,18 +165,18 @@ final class EnrollmentModel {
     /// HOMEボタンを長押しした本体から、パスワードと証明書を受け取る。
     func readFromRobot() async {
         await work {
+            await preparation?.value
             do {
-                let result = try await RobotEnrollment.requestPassword(from: RobotEndpoint(host: host))
+                let result = try await RobotEnrollment.requestPassword(
+                    from: RobotEndpoint(host: host), engine: engine
+                )
                 guard let blid = robot?.blid ?? Self.blid(in: result.certificate) else {
                     throw Problem(
                         title: "本体の識別番号がわかりませんでした",
                         advice: "「手で入力する」に切り替えて、BLIDを入力してください。"
                     )
                 }
-                try accept(
-                    RobotCredentials(blid: blid, password: result.password),
-                    certificate: result.certificate
-                )
+                try accept(RobotCredentials(blid: blid, password: result.password), tls: result.tls)
             } catch RobotEnrollment.Failure.notInPairingMode {
                 throw Problem(
                     title: "本体が受け渡しの状態になっていません",
@@ -156,23 +195,22 @@ final class EnrollmentModel {
             return
         }
         await work {
-            let inspection = try await RobotEnrollment.inspect(RobotEndpoint(host: host))
-            try accept(
-                RobotCredentials(blid: blid, password: password),
-                certificate: inspection.certificate
-            )
+            await preparation?.value
+            let inspection = try await RobotEnrollment.inspect(RobotEndpoint(host: host), engine: engine)
+            try accept(RobotCredentials(blid: blid, password: password), tls: inspection.tls)
         }
     }
 
-    private func accept(_ credentials: RobotCredentials, certificate: CertificateSummary) throws {
-        guard certificate.belongs(to: credentials.blid) else {
+    private func accept(_ credentials: RobotCredentials, tls: TLSDetails) throws {
+        guard tls.certificate.belongs(to: credentials.blid) else {
             throw Problem(
                 title: "証明書の名前と本体の番号が一致しません",
                 advice: "このアドレスにいるのは、別の機器かもしれません。安全のため、登録を中止しました。BLIDとIPアドレスを確かめてください。"
             )
         }
         self.credentials = credentials
-        self.certificate = certificate
+        certificate = tls.certificate
+        engine = tls.engine
         allowsExpiredCertificate = false
         step = .certificate
     }
@@ -199,19 +237,26 @@ final class EnrollmentModel {
         testState = nil
         await work {
             guard let secret else { return }
-            // 直前の接続を本体が片づけるまで待つ。
-            try await Task.sleep(for: .seconds(2))
-            testState = try await Self.receiveStatus(endpoint: RobotEndpoint(host: host), secret: secret)
+            var refusals = 0
+            while testState == nil {
+                do {
+                    testState = try await receiveStatus(with: secret)
+                } catch ConnectionFailure.connectionRefused where refusals < 2 {
+                    // 直前の接続を本体が片づけるまで、断られることがある。
+                    refusals += 1
+                    try await Task.sleep(for: .seconds(ReconnectPolicy.slotRelease))
+                }
+            }
             if let name = testState?.name, displayName == "ルンバ" { displayName = name }
         }
     }
 
-    private static func receiveStatus(
-        endpoint: RobotEndpoint,
-        secret: RobotSecret
-    ) async throws -> RobotState {
+    private func receiveStatus(with secret: RobotSecret) async throws -> RobotState {
         let connection = RobotConnection(
-            endpoint: endpoint, credentials: secret.credentials, policy: secret.policy
+            endpoint: RobotEndpoint(host: host),
+            credentials: secret.credentials,
+            policy: secret.policy,
+            engine: engine ?? .modern
         )
         let watchdog = Task {
             try await Task.sleep(for: .seconds(45))
@@ -263,6 +308,7 @@ final class EnrollmentModel {
                 try await app.replaceSecret(secret, for: existing.id)
                 existing.displayName = name.isEmpty ? existing.displayName : name
                 existing.host = host
+                existing.tlsEngine = engine
                 existing.sku = testState?.sku ?? existing.sku
                 existing.firmware = testState?.firmware ?? existing.firmware
                 await app.update(existing)
@@ -271,6 +317,7 @@ final class EnrollmentModel {
                 let profile = RobotProfile(
                     displayName: name.isEmpty ? "ルンバ" : name,
                     host: host,
+                    tlsEngine: engine,
                     sku: testState?.sku ?? robot?.sku,
                     firmware: testState?.firmware ?? robot?.firmware
                 )
@@ -296,7 +343,9 @@ final class EnrollmentModel {
         problem = nil
         switch step {
         case .find: break
-        case .credentials: step = .find
+        case .credentials:
+            stopPreparing()
+            step = .find
         case .certificate: step = .credentials
         case .test: step = .certificate
         }

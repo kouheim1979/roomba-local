@@ -45,6 +45,7 @@ final class DiagnosticsModel {
             credentials: secret.credentials,
             fingerprint: secret.certificate.fingerprint,
             allowsExpiredCertificate: secret.allowsExpiredCertificate,
+            engine: session.profile.tlsEngine ?? .modern,
             lastCommand: lastCommand
         ))
         for await result in runner.run() { results[result.check] = result }

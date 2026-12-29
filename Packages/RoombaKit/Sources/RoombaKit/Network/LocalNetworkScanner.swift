@@ -21,6 +21,15 @@ public enum LocalNetworkScanner {
         return nil
     }
 
+    /// 登録済みの本体を、いまのネットワークの中から探す。IPアドレスが変わったときに使う。
+    public static func locate(blid: String, duration: TimeInterval = 8) async -> DiscoveredRobot? {
+        for await robot in scan(duration: duration)
+        where robot.blid.caseInsensitiveCompare(blid) == .orderedSame {
+            return robot
+        }
+        return nil
+    }
+
     private static func search(
         hosts: [IPv4Address32],
         duration: TimeInterval

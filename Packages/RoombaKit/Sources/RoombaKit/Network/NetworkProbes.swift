@@ -1,6 +1,5 @@
 import Foundation
 import Network
-import os
 
 /// iPhoneが家庭内のネットワークにつながっているか。
 public enum LocalLink: Sendable, Equatable {
@@ -10,72 +9,40 @@ public enum LocalLink: Sendable, Equatable {
 
     /// いまの状態を1回だけ調べる。
     public static func current() async -> LocalLink {
-        let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.cellular, .loopback])
-        let queue = DispatchQueue(label: "RoombaLocal.path")
-        return await withCheckedContinuation { continuation in
-            let hasAnswered = OSAllocatedUnfairLock(initialState: false)
-            monitor.pathUpdateHandler = { path in
-                let isFirst = hasAnswered.withLock { answered in
-                    defer { answered = true }
-                    return !answered
-                }
-                guard isFirst else { return }
-                monitor.cancel()
-                guard path.status == .satisfied else {
-                    continuation.resume(returning: .none)
-                    return
-                }
-                continuation.resume(returning: path.usesInterfaceType(.wifi) ? .wifi : .wired)
+        for await link in changes() { return link }
+        return .none
+    }
+
+    /// つながるまで待つ。すでにつながっていれば、すぐに戻る。
+    public static func waitUntilAvailable() async {
+        for await link in changes() where link != .none { return }
+    }
+
+    /// いったん切れてから、つながり直すまで待つ。
+    public static func waitForRecovery() async {
+        var wasLost = false
+        for await link in changes() {
+            if link == .none {
+                wasLost = true
+            } else if wasLost {
+                return
             }
-            monitor.start(queue: queue)
         }
     }
-}
 
-/// 暗号化の前の段階（TCP）だけを確かめる。
-enum TCPProbe {
-    /// つながれば nil。つながらなければ理由。
-    static func connect(to endpoint: RobotEndpoint, timeout: TimeInterval) async -> ConnectionFailure? {
-        guard let destination = NWEndpoint.robot(host: endpoint.host, port: endpoint.port) else {
-            return .noResponse
-        }
-        let parameters = NWParameters.tcp
-        parameters.prohibitedInterfaceTypes = [.cellular]
-        parameters.preferNoProxies = true
-        let connection = NWConnection(to: destination, using: parameters)
-        let queue = DispatchQueue(label: "RoombaLocal.tcp")
-
-        return await withCheckedContinuation { continuation in
-            let hasAnswered = OSAllocatedUnfairLock(initialState: false)
-            let answer: @Sendable (ConnectionFailure?) -> Void = { result in
-                let isFirst = hasAnswered.withLock { answered in
-                    defer { answered = true }
-                    return !answered
+    /// 最初にいまの状態が、以後は変わるたびに新しい状態が届く。
+    private static func changes() -> AsyncStream<LocalLink> {
+        AsyncStream { continuation in
+            let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.cellular, .loopback])
+            monitor.pathUpdateHandler = { path in
+                guard path.status == .satisfied else {
+                    continuation.yield(.none)
+                    return
                 }
-                guard isFirst else { return }
-                connection.cancel()
-                continuation.resume(returning: result)
+                continuation.yield(path.usesInterfaceType(.wifi) ? .wifi : .wired)
             }
-            connection.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    answer(nil)
-                case .failed(let error):
-                    answer(ConnectionFailure(error))
-                case .waiting(let error):
-                    // 許可待ちのときは、時間いっぱいまで待つ。
-                    if connection.currentPath?.unsatisfiedReason != .localNetworkDenied {
-                        answer(ConnectionFailure(error))
-                    }
-                default:
-                    break
-                }
-            }
-            connection.start(queue: queue)
-            queue.asyncAfter(deadline: .now() + timeout) {
-                let isDenied = connection.currentPath?.unsatisfiedReason == .localNetworkDenied
-                answer(isDenied ? .localNetworkDenied : .noResponse)
-            }
+            continuation.onTermination = { _ in monitor.cancel() }
+            monitor.start(queue: DispatchQueue(label: "RoombaLocal.path"))
         }
     }
 }
