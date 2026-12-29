@@ -279,9 +279,11 @@ class LegacyTLSStream:
         writer: asyncio.StreamWriter,
         identity: Identity,
         suites: list[Suite],
+        silent_on_mismatch: bool = False,
     ) -> None:
         self._reader, self._writer = reader, writer
         self._identity, self._suites = identity, suites
+        self._is_silent_on_mismatch = silent_on_mismatch
         self._incoming: _Direction | None = None
         self._outgoing: _Direction | None = None
         self._messages = b""
@@ -297,8 +299,9 @@ class LegacyTLSStream:
         writer: asyncio.StreamWriter,
         identity: Identity,
         suites: list[Suite],
+        silent_on_mismatch: bool = False,
     ) -> "LegacyTLSStream":
-        stream = cls(reader, writer, identity, suites)
+        stream = cls(reader, writer, identity, suites, silent_on_mismatch)
         await stream._handshake()
         return stream
 
@@ -342,6 +345,9 @@ class LegacyTLSStream:
         return message[4:]
 
     async def _refuse(self, reason: str) -> None:
+        if self._is_silent_on_mismatch:
+            await self._reader.read()  # 相手が切るまで、何も答えない
+            raise TLSError(reason)
         # 警告40は「共通の暗号方式がない」
         self._send_record(_ALERT, b"\x02\x28")
         await self._writer.drain()

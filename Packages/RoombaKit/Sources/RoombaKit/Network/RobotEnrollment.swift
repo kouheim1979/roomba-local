@@ -75,10 +75,12 @@ public enum RobotEnrollment {
 }
 
 extension ConnectionFailure {
-    /// 暗号方式が合わないときに起きる失敗か。
+    /// 暗号方式が合わないときにも起きうる失敗か。
+    ///
+    /// 断る合図を送らずに切る本体や、黙ったままの本体も考えられるため、それらも含める。
     var mayBeCipherMismatch: Bool {
         switch self {
-        case .tlsHandshakeFailed, .closedDuringHandshake: true
+        case .tlsHandshakeFailed, .closedDuringHandshake, .tlsStalled: true
         default: false
         }
     }
@@ -115,6 +117,9 @@ private final class SecureExchange: @unchecked Sendable {
                 queue.async { [self] in
                     waiter = continuation
                     channel.start { [self] in handle($0) }
+                    queue.asyncAfter(deadline: .now() + SecureChannel.certificateTimeout) { [self] in
+                        if !hasCertificate, !isWaitingForPermission { timeUp() }
+                    }
                     queue.asyncAfter(deadline: .now() + timeout) { [self] in timeUp() }
                 }
             }
@@ -149,10 +154,10 @@ private final class SecureExchange: @unchecked Sendable {
         if details != nil {
             // 受け渡しモードでない機種には、黙っているものがある。
             fail(RobotEnrollment.Failure.notInPairingMode)
-        } else if isWaitingForPermission {
+        } else if isWaitingForPermission, !hasCertificate {
             fail(RobotEnrollment.Failure.connection(.localNetworkDenied))
         } else {
-            fail(RobotEnrollment.Failure.connection(hasCertificate ? .tlsStalled : .noResponse))
+            fail(RobotEnrollment.Failure.connection(.tlsStalled))
         }
     }
 

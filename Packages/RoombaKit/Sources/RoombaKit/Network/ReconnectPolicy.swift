@@ -85,8 +85,8 @@ public struct ReconnectPolicy: Sendable, Equatable {
             hasSwitchedEngine = true
             return .retry(Plan(delay: Self.slotRelease, isQuiet: true, switchesEngine: true))
 
-        case .closedDuringHandshake:
-            // 競合と、暗号方式の不一致のどちらもありうる。仕組みを替えながら続ける。
+        case .closedDuringHandshake, .tlsStalled:
+            // 競合や本体の遅れと、暗号方式の不一致の、どれもありうる。仕組みを替えながら続ける。
             let isFirst = !hasSwitchedEngine
             hasSwitchedEngine = true
             var plan = isFirst ? Plan(delay: Self.slotRelease, isQuiet: true) : backoff(jitter)

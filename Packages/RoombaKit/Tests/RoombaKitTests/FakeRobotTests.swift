@@ -21,6 +21,8 @@ enum FakeRobot {
     static var onlySHA256: RobotEndpoint { endpoint(5) }
     /// 切断のあと、3秒ほど次の接続を断る本体。
     static var slowRelease: RobotEndpoint { endpoint(6) }
+    /// AES128-SHA256だけを受け付け、合わない相手には何も答えない本体。
+    static var silentOnMismatch: RobotEndpoint { endpoint(7) }
     /// 何も待ち受けていない口。
     static var closed: RobotEndpoint { endpoint(9) }
 
@@ -71,6 +73,13 @@ struct FakeRobotTests {
         let inspection = try await RobotEnrollment.inspect(FakeRobot.onlySHA256)
         #expect(inspection.tls.cipherName == "RSA_WITH_AES_128_CBC_SHA256")
         print("AES128-SHA256だけの相手: \(inspection.tls.engine.title)でつながった")
+        try await settle()
+    }
+
+    @Test("暗号方式が合わないと黙り込む相手にも、見切りをつけて切り替える")
+    func engineFallbackAfterSilence() async throws {
+        let inspection = try await RobotEnrollment.inspect(FakeRobot.silentOnMismatch)
+        #expect(inspection.tls.cipherName == "RSA_WITH_AES_128_CBC_SHA256")
         try await settle()
     }
 
@@ -280,6 +289,16 @@ struct FakeRobotTests {
         let policy = CertificatePolicy(mode: .pinned(fingerprint: "", allowsExpired: false))
         let result = await outcome(of: FakeRobot.closed, credentials: credentials, policy: policy)
         #expect(result.failure == .connectionRefused)
+    }
+
+    /// 192.0.2.0/24 は文書用のアドレスで、どこにも存在しない。
+    @Test("どこにもいない相手は「返事がない」とし、暗号化の問題と取り違えない", arguments: TLSEngine.allCases)
+    func nobodyThere(engine: TLSEngine) async {
+        let policy = CertificatePolicy(mode: .pinned(fingerprint: "", allowsExpired: false))
+        let result = await outcome(
+            of: RobotEndpoint(host: "192.0.2.1"), credentials: credentials, policy: policy, engine: engine
+        )
+        #expect(result.failure == .noResponse)
     }
 
     @Test("突然切れたら、切断として伝える")

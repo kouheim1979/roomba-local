@@ -72,6 +72,17 @@ struct ReconnectPolicyTests {
         #expect(policy.next(after: failure, secondsOnline: nil) == .stop(failure))
     }
 
+    @Test("暗号化の途中で切られるか黙り込まれたら、仕組みを替えながら続ける", arguments: [
+        ConnectionFailure.closedDuringHandshake, .tlsStalled
+    ])
+    func engineAlternation(failure: ConnectionFailure) {
+        var policy = ReconnectPolicy()
+        let plans = (0..<3).map { _ in plan(policy.next(after: failure, secondsOnline: nil, jitter: 0.5)) }
+        #expect(plans.map { $0?.switchesEngine } == [true, true, true])
+        #expect(plans.map { $0?.isQuiet } == [true, false, false])
+        #expect(plans.map { $0?.delay } == [ReconnectPolicy.slotRelease, 2, 4])
+    }
+
     @Test("ログインしてもすぐ切られることが3回続いたら、取り合いとみなして止める")
     func contention() {
         var policy = ReconnectPolicy()

@@ -448,9 +448,10 @@ class FakeRoomba:
         await self.stop_listening()
         tasks: list[asyncio.Task] = []
         try:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(30):
                 reader = writer = await LegacyTLSStream.accept(
-                    raw_reader, raw_writer, self.identity, self.suites
+                    raw_reader, raw_writer, self.identity, self.suites,
+                    self.options.silent_on_mismatch,
                 )
             self.log(f"TLS確立 TLSv1.2 {reader.suite.name}")
             async with asyncio.timeout(15):
@@ -727,6 +728,8 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--cert", choices=sorted(VALIDITY), default="valid")
     parser.add_argument("--ciphers", default=":".join(SUITES),
                         help="受け付ける暗号方式（: 区切り）")
+    parser.add_argument("--silent-on-mismatch", action="store_true",
+                        help="暗号方式が合わない相手には、断る合図を送らずに黙り込む")
     parser.add_argument("--speed", type=float, default=1.0, help="時間の進み方の倍率")
     parser.add_argument("--battery", type=float, default=87.0)
     parser.add_argument("--bin-full", action="store_true")

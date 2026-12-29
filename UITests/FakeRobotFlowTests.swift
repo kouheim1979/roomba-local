@@ -18,7 +18,7 @@ final class FakeRobotFlowTests: ScreenTestCase {
         field.tap()
         field.typeText(host)
         button("useManualHost").tap()
-        waitUntilEnabled(button("readFromRobot"), timeout: 30)
+        waitUntilEnabled(button("readFromRobot"), timeout: 90)
         button("readFromRobot").tap()
         waitForText(containing: "発行者", timeout: 40)
     }

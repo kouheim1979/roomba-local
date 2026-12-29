@@ -21,6 +21,14 @@ final class SecureChannel: @unchecked Sendable {
         case closed(ConnectionFailure)
     }
 
+    /// TCPの接続を待つ時間（秒）。
+    private static let connectTimeout = 10
+    /// 本体の証明書が届くまで待つ時間（秒）。
+    ///
+    /// TCPの接続は先に見切りをつけるので、ここまで待って届かなければ
+    /// 「つながったのに、暗号化の返事がない」と言える。
+    static let certificateTimeout: TimeInterval = 15
+
     private let queue: DispatchQueue
     private let engine: TLSEngine
     private let inspector: TLSInspector
@@ -38,7 +46,7 @@ final class SecureChannel: @unchecked Sendable {
         self.inspector = inspector
 
         let tcp = NWProtocolTCP.Options()
-        tcp.connectionTimeout = 10
+        tcp.connectionTimeout = Self.connectTimeout
         tcp.noDelay = true
         let parameters = switch engine {
         case .modern: NWParameters(tls: inspector.makeTLSOptions(queue: queue), tcp: tcp)

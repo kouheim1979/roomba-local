@@ -45,15 +45,14 @@ public final class RobotConnection: @unchecked Sendable {
     private let channel: SecureChannel
 
     private var phase = Phase.idle
-    private var hasCertificate = false
     private var decoder = MQTTStreamDecoder()
     private var deadline: DispatchWorkItem?
     private var linkDeadline: DispatchWorkItem?
     private var keepAliveTimer: (any DispatchSourceTimer)?
     private var lastInboundAt = DispatchTime.now()
 
-    // 960は暗号化の準備だけで数秒かかるため、長めに待つ。
-    private static let secureTimeout: TimeInterval = 30
+    /// 証明書が届いてから、暗号化の準備が終わるまで。960は数秒かかるため、長めに待つ。
+    private static let keyExchangeTimeout: TimeInterval = 20
     private static let permissionTimeout: TimeInterval = 90
     private static let loginTimeout: TimeInterval = 20
     private static let keepAliveSeconds: UInt16 = 60
@@ -89,7 +88,7 @@ public final class RobotConnection: @unchecked Sendable {
         queue.async { [self] in
             guard phase == .idle else { return }
             phase = .connecting
-            arm(after: Self.secureTimeout) { $0.hasCertificate ? .tlsStalled : .noResponse }
+            arm(after: SecureChannel.certificateTimeout, failure: .tlsStalled)
             channel.start { [weak self] in self?.handle($0) }
         }
     }
@@ -151,9 +150,9 @@ public final class RobotConnection: @unchecked Sendable {
         switch event {
         case .waitingForPermission:
             eventSink.yield(.waitingForPermission)
-            arm(after: Self.permissionTimeout) { _ in .localNetworkDenied }
+            arm(after: Self.permissionTimeout, failure: .localNetworkDenied)
         case .certificate(let certificate):
-            hasCertificate = true
+            arm(after: Self.keyExchangeTimeout, failure: .tlsStalled)
             eventSink.yield(.certificate(certificate))
         case .secured(let details):
             beginLogin(details)
@@ -172,7 +171,7 @@ public final class RobotConnection: @unchecked Sendable {
         guard phase == .connecting else { return }
         phase = .loggingIn
         eventSink.yield(.secured(details))
-        arm(after: Self.loginTimeout) { _ in .loginUnanswered }
+        arm(after: Self.loginTimeout, failure: .loginUnanswered)
         transmit(
             MQTTEncoder.connect(
                 clientID: credentials.blid,
@@ -252,14 +251,12 @@ public final class RobotConnection: @unchecked Sendable {
 
     // MARK: 後始末
 
-    private func arm(
-        after seconds: TimeInterval,
-        failure: @escaping @Sendable (RobotConnection) -> ConnectionFailure
-    ) {
+    /// 決めた時間までに次の段階へ進まなければ、`failure` として終える。
+    private func arm(after seconds: TimeInterval, failure: ConnectionFailure) {
         deadline?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, phase != .closed, phase != .closing else { return }
-            finish(failure(self))
+            finish(failure)
         }
         deadline = item
         queue.asyncAfter(deadline: .now() + seconds, execute: item)
