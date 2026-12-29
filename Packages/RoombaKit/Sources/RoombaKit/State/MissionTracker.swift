@@ -188,23 +188,18 @@ public struct MissionTracker: Codable, Sendable, Equatable {
             active = nil
             activeIsFromEarlierConnection = false
         }
-        if active == nil {
-            active = ActiveMission(
-                missionNumber: mission.missionNumber,
-                firstSeenAt: now,
-                startedAt: mission.startedAt ?? (sawIdleThisConnection ? now : nil),
-                countersAtStart: counters
-            )
-        }
-        if active?.startedAt == nil { active?.startedAt = mission.startedAt }
-        if active?.countersAtStart == nil { active?.countersAtStart = counters }
-        if let minutes = mission.minutes {
-            active?.minutes = max(minutes, active?.minutes ?? 0)
-        }
-        if let area = mission.areaSquareFeet {
-            active?.areaSquareFeet = max(area, active?.areaSquareFeet ?? 0)
-        }
-        if mission.errorCode != 0 { active?.errorCode = mission.errorCode }
+        var current = active ?? ActiveMission(
+            missionNumber: mission.missionNumber,
+            firstSeenAt: now,
+            startedAt: sawIdleThisConnection ? now : nil
+        )
+        // 本体が開始時刻を報告していれば、そちらのほうが正確。
+        current.startedAt = mission.startedAt ?? current.startedAt
+        current.countersAtStart = current.countersAtStart ?? counters
+        current.minutes = [current.minutes, mission.minutes].compactMap { $0 }.max()
+        current.areaSquareFeet = [current.areaSquareFeet, mission.areaSquareFeet].compactMap { $0 }.max()
+        if mission.errorCode != 0 { current.errorCode = mission.errorCode }
+        active = current
     }
 
     private mutating func closeActive(with mission: MissionStatus, now: Date) {
