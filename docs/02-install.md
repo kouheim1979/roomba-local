@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | **A. 無料で使う** | Windows PC、iPhone、ケーブル、無料のApple ID | 0円 | **7日**。切れる前に更新が必要 | まず試したい |
 | B. 有料の開発者登録 | 上と同じ＋Apple Developer Program | 年99ドル（日本円の額は登録画面に表示） | 1年 | 毎週の更新が面倒 |
-| C. MacのXcodeで入れる | Mac、Xcode 27 | 無料のApple IDなら0円 | 無料なら7日、有料なら1年 | Macを使える |
+| C. MacのXcodeで入れる | Mac、Xcode 27.2以降 | 無料のApple IDなら0円 | 無料なら7日、有料なら1年 | Macを使える |
 
 アプリのビルドには、GitHub Actionsの標準ランナーを使います。公開リポジトリでは無料です。**どの方法でも、このアプリのために新しく必要になる月額費用はありません。**
 
@@ -18,10 +18,10 @@
 
 1. PCのブラウザーでGitHubにログインし、このリポジトリの「Actions」を開く。
 2. 「ビルドと試験」の、いちばん上にある緑のチェックの実行を開く。
-3. ページ下の「Artifacts」から `RoombaLocal-xcode-27` をダウンロードし、展開する。ない場合は `RoombaLocal-macos-26` でもよい。
+3. ページ下の「Artifacts」から `RoombaLocal` をダウンロードし、展開する。
 4. 中の `RoombaLocal-unsigned.ipa` を使う。
 
-保存期間は30日です。なくなっていたら、「Actions」→「ビルドと試験」→「Run workflow」で作り直せます。
+保存期間は30日です。なくなっていたら、「Actions」→「ビルドと試験」→「Run workflow」で作り直せます。15分ほどで終わります。GitHubのMacが混んでいて、始まらないまま終わることがあります。そのときは、時間をおいて「Re-run jobs」を押してください。
 
 ### 2. PCに道具を入れる
 
@@ -58,7 +58,7 @@
 
 ## C. Macで入れる
 
-1. Xcode 27で `RoombaLocal.xcodeproj` を開く。
+1. Xcode 27.2以降で `RoombaLocal.xcodeproj` を開く（iOS 27.2のiPhoneに入れるため）。
 2. `Config/Signing.xcconfig` の `APP_BUNDLE_ID` を、ほかの人と重ならない文字列に変える。
 3. Xcodeの「Signing & Capabilities」で、`RoombaLocal` と `RoombaWidget` の両方に自分のTeamを選ぶ。
 4. iPhoneをつなぎ、実行先に選んで▶を押す。

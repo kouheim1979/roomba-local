@@ -8,15 +8,13 @@ concurrency:
   group: dev-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  dev:
-    name: 確認（${{ matrix.runner }}）
+  probe:
+    name: 最初の接続を調べる（${{ matrix.runner }}）
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-26-intel
-          - runner: macos-26
+        runner: [macos-26, macos-26-intel]
     timeout-minutes: 60
     env:
       OUTPUT: ${{ github.workspace }}/output
@@ -24,47 +22,35 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: 環境
+      - name: アプリのビルド
         run: |
-          sw_vers; xcodebuild -version; swift --version
-          xcrun simctl list runtimes | grep iOS || true
           mkdir -p "$OUTPUT/logs" "$OUTPUT/screenshots"
-      - name: 通信部分の試験（macOS）
-        run: Tools/run_kit_tests.sh mac "$OUTPUT" | grep -vE "^\[|started\.$"
-      - name: iPhone用のビルド（署名なし）
-        if: ${{ !cancelled() }}
-        run: Tools/build_ipa.sh "$OUTPUT"
-      - name: 通信部分の試験（シミュレーター）
-        if: ${{ !cancelled() }}
-        run: Tools/run_kit_tests.sh simulator "$OUTPUT"
-      - name: 画面の試験
-        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
-        run: Tools/run_ui_tests.sh "$OUTPUT"
-      - name: 端末の外観をダークにしたとき（撮影だけ）
-        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+          xcodebuild build-for-testing -project RoombaLocal.xcodeproj -scheme RoombaLocal -destination "generic/platform=iOS Simulator" -derivedDataPath "$OUTPUT/derived-ui" >"$OUTPUT/logs/app-build.log" 2>&1 || { grep -E "error:" "$OUTPUT/logs/app-build.log" | sort -u | head -n 60; exit 1; }
+      - name: 登録の試験を、通信の記録を取りながら繰り返す
         run: |
-          xcrun simctl ui booted appearance dark; sleep 2
-          xcrun simctl launch booted local.roomba.controller -demo -AppleLanguages "(ja)"; sleep 15
-          xcrun simctl io booted screenshot "$OUTPUT/screenshots/90-端末をダークに.png"
-          xcrun simctl ui booted appearance light
-          plutil -p "$(find "$OUTPUT/derived-ui/Build/Products" -maxdepth 2 -name RoombaLocal.app | head -1)/Info.plist" | grep -i accent || echo "NSAccentColorName なし"
-
-      - name: 画面の画像（縮小してログに出す）
-        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
-        run: |
-          cd "$OUTPUT/screenshots"
-          for f in *.png; do
-            [ -e "$f" ] || continue
-            sips -Z 1100 -s format jpeg -s formatOptions 55 "$f" --out /tmp/s.jpg >/dev/null
-            echo "SHOT-BEGIN $f"; base64 -b 3000 -i /tmp/s.jpg; echo; echo "SHOT-END"
+          sudo ifconfig lo0 alias 127.0.0.2 up; sudo ifconfig lo0 alias 127.0.0.3 up
+          mkdir -p "$OUTPUT/logs/fake-ui"
+          nohup python3 Tools/fake_roomba.py --label main --home-pressed --speed 3 >"$OUTPUT/logs/fake-ui/main.log" 2>&1 &
+          sleep 5
+          device="$(Tools/pick_simulator.sh)"
+          export TEST_RUNNER_FAKE_ROOMBA_AVAILABLE=1 TEST_RUNNER_SCREENSHOT_DIR="$OUTPUT/screenshots"
+          for i in 1 2 3; do
+            xcrun simctl uninstall "$device" local.roomba.controller || true
+            xcrun simctl spawn "$device" log stream --level debug --style compact --predicate 'process == "RoombaLocal" AND subsystem IN {"com.apple.network", "com.apple.boringssl", "com.apple.securityd", "com.apple.coretls", "com.apple.CFNetwork", "com.apple.libsystem.network"}' >"$OUTPUT/logs/app-$i.log" 2>&1 &
+            logger=$!
+            date -u
+            status=0
+            xcodebuild test-without-building -project RoombaLocal.xcodeproj -scheme RoombaLocal -destination "id=$device" -derivedDataPath "$OUTPUT/derived-ui" -parallel-testing-enabled NO -only-testing:RoombaLocalUITests/FakeRobotFlowTests/testEnrollOperateAndReconnect >"$OUTPUT/logs/ui-$i.log" 2>&1 || status=$?
+            kill $logger || true
+            echo "--- $i 回目: 終了 $status"
+            grep -E "Test Case .*(passed|failed)|error:|画面の文字" "$OUTPUT/logs/ui-$i.log" | sort -u | cut -c1-900 | head -20 || true
+            wc -c "$OUTPUT/logs/app-$i.log"
           done
-      - name: 結果の保存
+          cat "$OUTPUT/logs/fake-ui/main.log"
+      - name: 記録をログに出す
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: dev-${{ matrix.runner }}
-          path: |
-            output/screenshots
-            output/logs
-          if-no-files-found: warn
-          retention-days: 3
+        run: |
+          cd "$OUTPUT/logs"
+          for f in app-*.log; do
+            echo "FILE-BEGIN $f"; head -c 6000000 "$f" | gzip -9 | base64 -b 3000; echo; echo "FILE-END"
+          done
