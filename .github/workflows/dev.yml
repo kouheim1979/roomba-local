@@ -17,8 +17,6 @@ jobs:
         include:
           - runner: macos-26-intel
           - runner: macos-26
-          - runner: xcode-27
-            xcode: /Applications/Xcode_27.2.app
     timeout-minutes: 60
     env:
       OUTPUT: ${{ github.workspace }}/output
@@ -27,10 +25,7 @@ jobs:
         with:
           persist-credentials: false
       - name: 環境
-        env:
-          XCODE: ${{ matrix.xcode }}
         run: |
-          [ -z "$XCODE" ] || sudo xcode-select -s "$XCODE"
           sw_vers; xcodebuild -version; swift --version
           xcrun simctl list runtimes | grep iOS || true
           mkdir -p "$OUTPUT/logs" "$OUTPUT/screenshots"
@@ -40,13 +35,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: Tools/build_ipa.sh "$OUTPUT"
       - name: 通信部分の試験（シミュレーター）
-        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        if: ${{ !cancelled() }}
         run: Tools/run_kit_tests.sh simulator "$OUTPUT"
       - name: 画面の試験
-        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        if: ${{ !cancelled() }}
         run: Tools/run_ui_tests.sh "$OUTPUT"
       - name: 画面の画像（縮小してログに出す）
-        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        if: ${{ !cancelled() }}
         run: |
           cd "$OUTPUT/screenshots"
           for f in *.png; do

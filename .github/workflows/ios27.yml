@@ -1,0 +1,71 @@
+name: iOS 27での確認
+
+# Xcode 27のランナーは混雑して始まらないことがあるため、「ビルドと試験」とは分けている。
+# 始まらずに終わったときは、時間をおいて「Re-run jobs」を押す。
+
+on:
+  push:
+    branches: [main, ci-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios27-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ios27:
+    name: iOS 27での確認
+    # GitHubの標準ランナー。公開リポジトリでは無料で使える。
+    # 名前の最後に -xlarge や -large が付くものは有料なので使わないこと。
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      OUTPUT: ${{ github.workspace }}/output
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 環境の確認
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          mkdir -p "$OUTPUT/logs" "$OUTPUT/screenshots"
+
+      - name: 通信部分の試験（シミュレーターと疑似ルンバ）
+        run: Tools/run_kit_tests.sh simulator "$OUTPUT"
+
+      - name: iPhone用のビルド（署名なし）
+        if: ${{ !cancelled() }}
+        run: Tools/build_ipa.sh "$OUTPUT"
+
+      - name: 画面の試験（シミュレーターと疑似ルンバ）
+        if: ${{ !cancelled() }}
+        run: Tools/run_ui_tests.sh "$OUTPUT"
+
+      - name: 画面の画像（縮小してログに出す）
+        if: ${{ !cancelled() && github.ref_name == 'ci-dev' }}
+        run: |
+          cd "$OUTPUT/screenshots"
+          for f in *.png; do
+            [ -e "$f" ] || continue
+            sips -Z 1100 -s format jpeg -s formatOptions 55 "$f" --out /tmp/s.jpg >/dev/null
+            echo "SHOT-BEGIN $f"; base64 -b 3000 -i /tmp/s.jpg; echo; echo "SHOT-END"
+          done
+
+      - name: 結果の保存
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: RoombaLocal-xcode-27
+          path: |
+            output/RoombaLocal-unsigned.ipa
+            output/screenshots
+            output/logs
+          if-no-files-found: warn
+          retention-days: 30

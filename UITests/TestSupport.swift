@@ -25,7 +25,9 @@ class ScreenTestCase: XCTestCase {
     }
 
     func openTab(_ title: String) {
-        app.tabBars.buttons[title].tap()
+        let tab = app.tabBars.buttons[title]
+        XCTAssertTrue(tab.waitForExistence(timeout: 60), "タブ「\(title)」が出てこない")
+        tab.tap()
     }
 
     /// 条件に合う文字が出るまで待つ。
