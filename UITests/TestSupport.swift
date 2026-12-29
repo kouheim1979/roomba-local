@@ -47,6 +47,20 @@ class ScreenTestCase: XCTestCase {
         return element
     }
 
+    /// 画面を下へ送りながら、条件に合う文字を探す。一覧の下のほうは、近づくまで作られないため。
+    func scrollToText(
+        containing text: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let element = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+        for _ in 0..<5 where !element.waitForExistence(timeout: 3) {
+            app.swipeUp()
+        }
+        waitForText(containing: text, timeout: 10, file: file, line: line)
+    }
+
     func button(_ identifier: String) -> XCUIElement { app.buttons[identifier].firstMatch }
 
     func waitUntilEnabled(

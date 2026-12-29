@@ -70,9 +70,8 @@ final class FakeRobotFlowTests: ScreenTestCase {
         waitForText(containing: "暗号化通信を確立できました", timeout: 30)
         waitForText(containing: "認証を通りました", timeout: 30)
         capture("疑似ルンバ-通信診断")
-        app.swipeUp()
-        waitForText(containing: "直前の操作が動作に反映されました", timeout: 30)
-        waitForText(containing: "診断結果を共有", timeout: 30)
+        scrollToText(containing: "直前の操作が動作に反映されました")
+        scrollToText(containing: "診断結果を共有")
         capture("疑似ルンバ-通信診断の続き")
 
         // 予定を本体に書き込み、読み返しで一致すること。
