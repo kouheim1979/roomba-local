@@ -13,6 +13,7 @@ struct RoombaLocalApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
+                .tint(Color(.brand))
                 .preferredColorScheme(app.settings.appearance.colorScheme)
                 .onOpenURL { app.handle($0) }
         }

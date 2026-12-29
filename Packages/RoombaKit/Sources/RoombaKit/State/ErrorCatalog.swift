@@ -26,18 +26,20 @@ public enum ErrorCatalog {
 
     /// `cleanMissionStatus.notReady` の説明。0（開始できる）なら nil。
     ///
-    /// 意味が公開されているのは一部だけです（dorita980 の対応表）。
+    /// 1〜4と7は dorita980 の対応表による。それ以外は、ha_roomba_plus が公開している
+    /// i・jシリーズの解析結果による。番号は機種をまたいで共通とされているが、
+    /// 960での意味は確認できていないため、画面でもそう断る。
     public static func startBlocker(for code: Int) -> RobotProblem? {
         guard code != 0 else { return nil }
-        let known: [Int: (String, String)] = [
-            1: ("段差の近くにいるため始められません", "段差から離れた平らな床に移してください。"),
-            2: ("両方の車輪が浮いているため始められません", "平らな床に置き直してください。"),
-            3: ("左の車輪が浮いているため始められません", "平らな床に置き直してください。"),
-            4: ("右の車輪が浮いているため始められません", "平らな床に置き直してください。"),
-            7: ("ゴミ箱が付いていないため始められません", "ゴミ箱を奥まで差し込んでください。")
-        ]
-        if let entry = known[code] {
+        if let entry = confirmedBlockers[code] {
             return RobotProblem(code: code, title: entry.0, advice: entry.1)
+        }
+        if let entry = inferredBlockers[code] {
+            return RobotProblem(
+                code: code,
+                title: entry.0,
+                advice: entry.1 + "（番号 \(code)。ほかの機種の解析結果からの推定です）"
+            )
         }
         return RobotProblem(
             code: code,
@@ -45,6 +47,37 @@ public enum ErrorCatalog {
             advice: "番号 \(code) の意味は公開されていません。電池残量、ゴミ箱、本体の置き場所を確認し、本体のCLEANボタンで始められるか試してください。"
         )
     }
+
+    /// `notReady` の「電池残量が足りない」。
+    static let lowBattery = 15
+
+    /// 地図の保存（39）と読み込み（68）。数秒で終わるため、開始できない理由とはみなさない。
+    static func isMomentary(_ code: Int) -> Bool { code == 39 || code == 68 }
+
+    private static let confirmedBlockers: [Int: (String, String)] = [
+        1: ("段差の近くにいるため始められません", "段差から離れた平らな床に移してください。黒っぽい敷物を段差と見誤ることもあります。"),
+        2: ("両方の車輪が浮いているため始められません", "平らな床に置き直してください。"),
+        3: ("左の車輪が浮いているため始められません", "平らな床に置き直してください。"),
+        4: ("右の車輪が浮いているため始められません", "平らな床に置き直してください。"),
+        7: ("ゴミ箱が付いていないため始められません", "ゴミ箱を奥まで差し込んでください。")
+    ]
+
+    private static let inferredBlockers: [Int: (String, String)] = [
+        6: ("ブラシが回らないため始められません", "ローラーを外し、絡んだ髪の毛や糸を取り除いてください。"),
+        lowBattery: ("電池残量が足りません", "充電台に戻して充電してください。残量が少ないと、開始だけでなく帰還の操作も受け付けないことがあります。"),
+        16: ("ゴミ箱がいっぱいのため始められません", bin),
+        18: ("ソフトウェアの更新中のため始められません", "充電台に置いたまま、しばらく待ってください。"),
+        21: ("本体の安全装置に問題があるため始められません", restart),
+        22: ("本体のセンサーに問題があるため始められません", restart),
+        23: ("電池を確認できないため始められません", battery),
+        25: ("バンパーに問題があるため始められません", "バンパーを数回押して離し、挟まった物を取り除いてください。"),
+        26: ("本体の電源に問題があるため始められません", restart),
+        27: ("走行の仕組みに問題があるため始められません", restart),
+        28: ("センサーの調整に問題があるため始められません", restart),
+        33: ("バンパーが押されているため始められません", "バンパーを数回押して離し、挟まった物を取り除いてください。"),
+        37: ("電池に問題があるため始められません", battery),
+        38: ("充電が終わらないため始められません", contacts)
+    ]
 
     private static let wheel = "車輪に絡んだ髪の毛や糸を取り除き、手で押し込んだり回したりして、引っかかりがないか確かめてください。"
     private static let restart = "本体を再起動してください。CLEANボタンを約10秒長押しし、起動音を待ちます。"

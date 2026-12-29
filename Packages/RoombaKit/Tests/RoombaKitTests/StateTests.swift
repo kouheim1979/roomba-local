@@ -207,6 +207,31 @@ struct CommandRecordTests {
         #expect(record.stage == .confirmed)
     }
 
+    @Test("電池不足で帰還できないときは、理由を伝える")
+    func dockRefusedByLowBattery() {
+        var state = RobotState()
+        state.apply(TestData.mission(phase: "stop", cycle: "clean", notReady: 15))
+        var record = sentRecord(.dock, from: state)
+        record.expireIfNeeded(state: state, at: start.addingTimeInterval(60))
+        guard case .refused(let problem) = record.stage else {
+            Issue.record("理由が付いていない: \(record.stage)")
+            return
+        }
+        #expect(problem.code == 15)
+    }
+
+    @Test("地図の保存中など、すぐ終わる理由では失敗にしない")
+    func momentaryNotReady() {
+        var state = TestData.connectedState()
+        var record = sentRecord(.start, from: state)
+        var keys = state.apply(TestData.mission(phase: "charge", cycle: "none", notReady: 68))
+        record.observe(state, updatedKeys: keys, at: start.addingTimeInterval(8))
+        #expect(record.stage == .sent)
+        keys = state.apply(TestData.mission(phase: "run", cycle: "clean"))
+        record.observe(state, updatedKeys: keys, at: start.addingTimeInterval(12))
+        #expect(record.stage == .confirmed)
+    }
+
     @Test("通信が切れたら結果不明にし、あとから届いても変えない")
     func interruption() {
         var state = TestData.connectedState()
@@ -236,34 +261,50 @@ struct CommandRecordTests {
 struct MissionTrackerTests {
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
 
-    /// 接続直後の状態まで進めた追跡器。
-    private func connectedTracker() -> (MissionTracker, RobotState) {
+    /// 履歴の一覧。同じ記録は、あとから届いた内容で置き換える（アプリ本体と同じ扱い）。
+    private struct Log {
         var tracker = MissionTracker()
-        var records = tracker.connectionOpened()
         var state = RobotState()
-        for message in TestData.connectSequence {
-            state.apply(message.payload)
-            records += tracker.observe(state, now: t0)
+        var records: [MissionRecord] = []
+
+        mutating func connect() {
+            tracker.connectionOpened()
+            state = RobotState()
         }
-        #expect(records.isEmpty)
-        return (tracker, state)
+
+        mutating func receive(_ payload: Data, at date: Date) {
+            state.apply(payload)
+            for record in tracker.observe(state, now: date) {
+                if let index = records.firstIndex(where: { $0.id == record.id }) {
+                    records[index] = record
+                } else {
+                    records.append(record)
+                }
+            }
+        }
+    }
+
+    /// 接続直後の状態まで進めた記録。
+    private func connectedLog() -> Log {
+        var log = Log()
+        log.connect()
+        for message in TestData.connectSequence { log.receive(message.payload, at: t0) }
+        #expect(log.records.isEmpty)
+        return log
     }
 
     @Test("接続中の清掃を、本体の値だけで記録する")
     func observedMission() throws {
-        var (tracker, state) = connectedTracker()
-        state.apply(TestData.mission(phase: "run", cycle: "clean"))
-        var early = tracker.observe(state, now: t0 + 60)
-        state.apply(TestData.mission(phase: "run", cycle: "clean", minutes: 30, area: 240))
-        early += tracker.observe(state, now: t0 + 1860)
-        state.apply(TestData.mission(phase: "charge", cycle: "none", minutes: 31, area: 250))
-        early += tracker.observe(state, now: t0 + 1920)
-        #expect(early.isEmpty, "結果が出るまで少し待つ")
-        state.apply(TestData.missionCounters(ok: 101))
-        let records = tracker.observe(state, now: t0 + 1921)
+        var log = connectedLog()
+        log.receive(TestData.mission(phase: "run", cycle: "clean"), at: t0 + 60)
+        log.receive(TestData.mission(phase: "run", cycle: "clean", minutes: 30, area: 240), at: t0 + 1860)
+        #expect(log.records.isEmpty)
+        log.receive(TestData.mission(phase: "charge", cycle: "none", minutes: 31, area: 250), at: t0 + 1920)
+        #expect(log.records.map(\.outcome) == [.unknown], "結果が届くまでは不明")
+        log.receive(TestData.missionCounters(ok: 101), at: t0 + 1921)
 
-        let record = try #require(records.first)
-        #expect(records.count == 1)
+        let record = try #require(log.records.first)
+        #expect(log.records.count == 1)
         #expect(record.kind == .observed)
         #expect(record.missionNumber == 121)
         #expect(record.startedAt == t0 + 60)
@@ -273,35 +314,59 @@ struct MissionTrackerTests {
         #expect(record.outcome == .completed)
     }
 
-    @Test("結果が届かなければ、不明のまま記録する")
-    func unknownOutcome() throws {
-        var (tracker, state) = connectedTracker()
-        state.apply(TestData.mission(phase: "run", cycle: "clean", minutes: 5))
-        _ = tracker.observe(state, now: t0 + 60)
-        state.apply(TestData.mission(phase: "stop", cycle: "none", minutes: 5))
-        let early = tracker.observe(state, now: t0 + 400)
-        #expect(early.isEmpty)
-        let records = tracker.observe(state, now: t0 + 425)
-        #expect(records.map(\.outcome) == [.unknown])
+    @Test("終わりの報告より先に累積値が届いても、1回として数える")
+    func countersArriveFirst() {
+        var log = connectedLog()
+        log.receive(TestData.mission(phase: "run", cycle: "clean", minutes: 9), at: t0 + 600)
+        log.receive(TestData.missionCounters(ok: 100, failed: 6), at: t0 + 700)
+        #expect(log.records.isEmpty)
+        log.receive(TestData.mission(phase: "stop", cycle: "none", minutes: 9), at: t0 + 701)
+        #expect(log.records.map(\.outcome) == [.failed])
+    }
+
+    /// 600番台の記録（ha_roomba_plus）では、番号は終わるときに増え、累積値は273秒後に届いた。
+    @Test("結果が数分遅れ、その間に切断しても、二重に数えない", arguments: [true, false])
+    func lateCounters(disconnects: Bool) {
+        var log = connectedLog()
+        log.receive(TestData.mission(phase: "run", cycle: "clean", number: 120, minutes: 20), at: t0 + 1200)
+        log.receive(TestData.mission(phase: "charge", cycle: "none", number: 121, minutes: 0), at: t0 + 1300)
+        #expect(log.records.map(\.outcome) == [.unknown])
+        if disconnects {
+            log.connect()
+            for message in TestData.connectSequence.prefix(4) { log.receive(message.payload, at: t0 + 5000) }
+            log.receive(TestData.mission(phase: "charge", cycle: "none", number: 121), at: t0 + 5000)
+            log.receive(TestData.runCounters(hours: 97, minutes: 32, area: 414), at: t0 + 5000)
+        }
+        log.receive(TestData.missionCounters(ok: 101), at: t0 + 5001)
+        #expect(log.records.count == 1)
+        #expect(log.records.first?.outcome == .completed)
+        #expect(log.records.first?.minutes == 20)
+        #expect(log.tracker.unsettled.isEmpty)
+    }
+
+    @Test("本体が数えなかった清掃が、次の清掃の結果を横取りしない")
+    func uncountedMission() {
+        var log = connectedLog()
+        log.receive(TestData.mission(phase: "run", cycle: "clean", number: 121), at: t0 + 10)
+        log.receive(TestData.mission(phase: "stop", cycle: "none", number: 121), at: t0 + 20)
+        log.receive(TestData.mission(phase: "run", cycle: "clean", number: 122, minutes: 5), at: t0 + 60)
+        log.receive(TestData.mission(phase: "charge", cycle: "none", number: 122, minutes: 40), at: t0 + 2500)
+        log.receive(TestData.missionCounters(ok: 101), at: t0 + 2501)
+        #expect(log.records.map(\.outcome) == [.unknown, .completed])
+        #expect(log.records.map(\.missionNumber) == [121, 122])
     }
 
     @Test("未接続の間の清掃は、累積値の差で合計だけを出す")
     func gapWhileDisconnected() throws {
-        var (tracker, _) = connectedTracker()
-        var early = tracker.connectionClosed()
+        var log = connectedLog()
+        log.connect()
+        log.receive(TestData.mission(phase: "charge", cycle: "none", number: 123), at: t0 + 9000)
+        log.receive(TestData.missionCounters(ok: 102, cancelled: 16), at: t0 + 9000)
+        #expect(log.records.isEmpty, "時間と面積も届くまで待つ")
+        log.receive(TestData.runCounters(hours: 98, minutes: 42, area: 419), at: t0 + 9010)
 
-        early += tracker.connectionOpened()
-        var state = RobotState()
-        state.apply(TestData.mission(phase: "charge", cycle: "none", number: 123))
-        early += tracker.observe(state, now: t0 + 9000)
-        state.apply(TestData.missionCounters(ok: 102, cancelled: 16))
-        early += tracker.observe(state, now: t0 + 9000)
-        #expect(early.isEmpty, "時間と面積も届くまで待つ")
-        state.apply(TestData.runCounters(hours: 98, minutes: 42, area: 419))
-        let records = tracker.observe(state, now: t0 + 9010)
-
-        let record = try #require(records.first)
-        #expect(records.count == 1)
+        let record = try #require(log.records.first)
+        #expect(log.records.count == 1)
         #expect(record.kind == .whileDisconnected)
         #expect(record.count == 3)
         #expect(record.minutes == 90)
@@ -309,37 +374,43 @@ struct MissionTrackerTests {
         #expect(record.completedCount == 2)
         #expect(record.cancelledCount == 1)
         #expect(record.periodStart == t0)
-        let again = tracker.observe(state, now: t0 + 9020)
-        #expect(again.isEmpty, "同じ差を二度数えない")
+        log.receive(TestData.runCounters(hours: 98, minutes: 42, area: 419), at: t0 + 9020)
+        #expect(log.records.count == 1, "同じ差を二度数えない")
     }
 
     @Test("見ている途中で切断した清掃を、二重に数えない")
     func carriedOverMission() throws {
-        var (tracker, before) = connectedTracker()
-        before.apply(TestData.mission(phase: "run", cycle: "clean", minutes: 10, area: 80))
-        _ = tracker.observe(before, now: t0 + 600)
-        var early = tracker.connectionClosed()
-        early += tracker.connectionOpened()
-        #expect(early.isEmpty)
-        var state = RobotState()
-        state.apply(TestData.mission(phase: "charge", cycle: "none", minutes: 40, area: 300))
-        var records = tracker.observe(state, now: t0 + 9000)
-        state.apply(TestData.missionCounters(ok: 101))
-        records += tracker.observe(state, now: t0 + 9001)
-        state.apply(TestData.runCounters(hours: 97, minutes: 52, area: 415))
-        records += tracker.observe(state, now: t0 + 9005)
+        var log = connectedLog()
+        log.receive(TestData.mission(phase: "run", cycle: "clean", minutes: 10, area: 80), at: t0 + 600)
+        log.connect()
+        log.receive(TestData.mission(phase: "charge", cycle: "none", minutes: 40, area: 300), at: t0 + 9000)
+        log.receive(TestData.missionCounters(ok: 101), at: t0 + 9001)
+        log.receive(TestData.runCounters(hours: 97, minutes: 52, area: 415), at: t0 + 9005)
 
-        #expect(records.count == 1)
-        let record = try #require(records.first)
+        #expect(log.records.count == 1)
+        let record = try #require(log.records.first)
         #expect(record.kind == .observed)
         #expect(record.minutes == 40, "本体に残っていた最終値を使う")
         #expect(record.endedAt == nil, "終わる瞬間を見ていないので、終了時刻は空欄")
         #expect(record.outcome == .completed)
     }
 
+    @Test("清掃の途中でつなぎ直しても、終わる瞬間を見ていれば終了時刻を残す")
+    func reconnectedMidMission() throws {
+        var log = connectedLog()
+        log.receive(TestData.mission(phase: "run", cycle: "clean", minutes: 10), at: t0 + 600)
+        log.connect()
+        log.receive(TestData.mission(phase: "run", cycle: "clean", minutes: 20), at: t0 + 1200)
+        log.receive(TestData.mission(phase: "charge", cycle: "none", minutes: 30), at: t0 + 1900)
+        let record = try #require(log.records.first)
+        #expect(log.records.count == 1)
+        #expect(record.endedAt == t0 + 1900)
+        #expect(record.startedAt == t0 + 600)
+    }
+
     @Test("保存して読み直しても続きから数えられる")
     func persistence() throws {
-        let (tracker, _) = connectedTracker()
+        let tracker = connectedLog().tracker
         let data = try JSONEncoder().encode(tracker)
         let restored = try JSONDecoder().decode(MissionTracker.self, from: data)
         #expect(restored == tracker)
@@ -388,6 +459,15 @@ struct ErrorCatalogTests {
         #expect(problem.advice.contains("9999"))
         let blocker = try #require(ErrorCatalog.startBlocker(for: 77))
         #expect(blocker.advice.contains("77"))
+    }
+
+    @Test("ほかの機種からの推定は、推定だと断る")
+    func inferredCode() throws {
+        let known = try #require(ErrorCatalog.startBlocker(for: 1))
+        #expect(!known.advice.contains("推定"))
+        let inferred = try #require(ErrorCatalog.startBlocker(for: 16))
+        #expect(inferred.advice.contains("推定"))
+        #expect(inferred.advice.contains("16"))
     }
 
     @Test("すべての説明に題と対処がある", arguments: 1...130)

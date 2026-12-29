@@ -1,0 +1,70 @@
+name: シミュレーターでの試験
+
+# iPhoneシミュレーターの上で、通信部分と画面を疑似ルンバを相手に試す。
+# ランナーが混雑していると、始まらないまま終わることがある。
+# そのときは、時間をおいて「Re-run failed jobs」を押す。
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: simulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: ${{ matrix.system }}
+    # どちらもGitHubの標準ランナー。公開リポジトリでは無料で使える。
+    # 名前の最後に -xlarge や -large が付くものは有料なので使わないこと。
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: iOS 26
+            runner: macos-26
+            xcode: /Applications/Xcode_26.6.app
+          - system: iOS 27
+            runner: xcode-27
+            xcode: /Applications/Xcode_27.2.app
+    timeout-minutes: 60
+    env:
+      OUTPUT: ${{ github.workspace }}/output
+      DEVELOPER_DIR: ${{ matrix.xcode }}/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 環境の確認
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: 通信部分の試験
+        run: Tools/run_kit_tests.sh simulator "$OUTPUT"
+
+      - name: 画面の試験
+        if: ${{ !cancelled() }}
+        run: Tools/run_ui_tests.sh "$OUTPUT"
+
+      - name: iPhone用のビルド（署名なし）
+        if: ${{ !cancelled() }}
+        run: Tools/build_ipa.sh "$OUTPUT"
+
+      - name: 結果の保存
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.system }}
+          path: |
+            output/screenshots
+            output/logs
+          if-no-files-found: warn
+          retention-days: 30

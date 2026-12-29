@@ -64,17 +64,24 @@ public struct DiagnosticResult: Sendable, Equatable, Identifiable {
         self.advice = advice
         self.detail = detail
     }
+
+    init(_ check: DiagnosticCheck, failure: ConnectionFailure) {
+        self.init(check, .failed, failure.title, advice: failure.advice)
+    }
 }
 
-/// 接続の各段階を1つずつ確かめる。
+/// 接続の各段階を確かめる。
 ///
-/// 本体は同時に1台しか接続を受け付けないため、呼び出す前に通常の接続を切ってください。
+/// 本体は同時に1台しか接続を受け付けず、切断の直後は次の接続を断ることもあります。
+/// そのため段階ごとにつなぎ直さず、1回の接続がどこまで進んだかで判定します。
+/// 呼び出す前に、通常の接続を切ってください。
 public struct DiagnosticsRunner: Sendable {
     public struct Target: Sendable {
         public var endpoint: RobotEndpoint
         public var credentials: RobotCredentials
         public var fingerprint: String
         public var allowsExpiredCertificate: Bool
+        public var engine: TLSEngine
         /// 直前に行った操作の結果。診断のために本体を動かすことはしない。
         public var lastCommand: CommandRecord?
 
@@ -83,13 +90,37 @@ public struct DiagnosticsRunner: Sendable {
             credentials: RobotCredentials,
             fingerprint: String,
             allowsExpiredCertificate: Bool,
+            engine: TLSEngine = .modern,
             lastCommand: CommandRecord?
         ) {
             self.endpoint = endpoint
             self.credentials = credentials
             self.fingerprint = fingerprint
             self.allowsExpiredCertificate = allowsExpiredCertificate
+            self.engine = engine
             self.lastCommand = lastCommand
+        }
+
+        var policy: CertificatePolicy {
+            CertificatePolicy(mode: .pinned(
+                fingerprint: fingerprint, allowsExpired: allowsExpiredCertificate
+            ))
+        }
+    }
+
+    /// 1回の接続の記録。
+    struct Attempt: Sendable {
+        var engine: TLSEngine
+        var certificate: CertificateSummary?
+        var tls: TLSDetails?
+        var isLoggedIn = false
+        var state = RobotState()
+        var messageCount = 0
+        var failure: ConnectionFailure?
+
+        /// 本体の接続口まで届いたか。
+        var reachedRobot: Bool {
+            certificate != nil || tls != nil || (failure?.reachedRobot ?? false)
         }
     }
 
@@ -115,87 +146,98 @@ public struct DiagnosticsRunner: Sendable {
     private func perform(report: (DiagnosticResult) -> Void) async {
         report(commandResult())
 
-        // 1. Wi-Fi
         switch await LocalLink.current() {
         case .wifi:
             report(.init(.wifi, .passed, "Wi-Fiにつながっています"))
         case .wired:
             report(.init(.wifi, .passed, "有線のネットワークにつながっています"))
         case .none:
-            let failure = ConnectionFailure.wifiUnavailable
-            report(.init(.wifi, .failed, failure.title, advice: failure.advice))
-            skip([.localNetwork, .reachability, .tcp, .tls, .certificate, .login, .status, .conflict],
-                 because: "Wi-Fiにつながっていないため、確かめていません", report: report)
+            report(.init(.wifi, failure: .wifiUnavailable))
+            for check in DiagnosticCheck.allCases where check != .wifi && check != .command {
+                report(.init(check, .notChecked, "Wi-Fiにつながっていないため、確かめていません"))
+            }
             return
         }
 
-        // 2. TCPと、ローカルネットワークの許可
         async let introduction = LocalNetworkScanner.query(host: target.endpoint.host)
-        let tcpFailure = await TCPProbe.connect(to: target.endpoint, timeout: 12)
+        let attempt = await connect()
         let robot = await introduction
-
-        report(permissionResult(tcpFailure: tcpFailure, robotAnswered: robot != nil))
-        report(reachabilityResult(robot: robot, tcpFailure: tcpFailure))
-        if let tcpFailure {
-            report(.init(.tcp, .failed, tcpFailure.title, advice: tcpFailure.advice))
-            skip([.tls, .certificate, .login, .status],
-                 because: "手前の段階で止まったため、確かめていません", report: report)
-            report(conflictResult(evidence: tcpFailure, robotAnswered: robot != nil))
-            return
-        }
-        report(.init(.tcp, .passed, "接続口は開いています"))
-        await settle()
         if Task.isCancelled { return }
 
-        // 3. TLSと証明書
-        let inspection: RobotEnrollment.Inspection
-        do {
-            inspection = try await RobotEnrollment.inspect(target.endpoint)
-        } catch {
-            let failure = Self.connectionFailure(from: error)
-            report(.init(.tls, .failed, failure.title, advice: failure.advice))
-            skip([.certificate, .login, .status],
-                 because: "手前の段階で止まったため、確かめていません", report: report)
-            report(conflictResult(evidence: failure, robotAnswered: robot != nil))
-            return
-        }
-        report(.init(
-            .tls, .passed, "暗号化通信を確立できました",
-            detail: "\(inspection.tls.protocolName) / \(inspection.tls.cipherName)"
-        ))
-        let verdict = certificateResult(for: inspection.certificate)
-        report(verdict)
-        guard verdict.status != .failed else {
-            skip([.login, .status],
-                 because: "証明書に問題があるため、安全のため認証へ進んでいません", report: report)
-            report(conflictResult(evidence: nil, robotAnswered: robot != nil))
-            return
-        }
-        await settle()
-        if Task.isCancelled { return }
+        report(permissionResult(attempt, robotAnswered: robot != nil))
+        report(reachabilityResult(attempt, robot: robot))
+        report(tcpResult(attempt))
+        report(tlsResult(attempt))
+        report(certificateResult(attempt))
+        report(loginResult(attempt))
+        report(statusResult(attempt))
+        report(conflictResult(attempt, robotAnswered: robot != nil))
+    }
 
-        // 4. 認証と状態の受信
-        let session = await login()
-        if session.loggedIn {
-            report(.init(.login, .passed, "認証を通りました"))
-        } else {
-            let failure = session.failure ?? .loginUnanswered
-            report(.init(.login, .failed, failure.title, advice: failure.advice))
+    // MARK: 接続
+
+    /// 状態が届くまで接続する。すぐに直る見込みのある失敗だけ、少し待ってやり直す。
+    private func connect() async -> Attempt {
+        var engine = target.engine
+        var refusals = 0
+        while true {
+            let attempt = await connectOnce(engine: engine)
+            if attempt.failure == .connectionRefused, refusals < 2 {
+                refusals += 1
+            } else if engine == target.engine, attempt.certificate == nil,
+                      attempt.failure?.mayBeCipherMismatch == true {
+                engine = engine.alternative
+            } else {
+                return attempt
+            }
+            guard (try? await Task.sleep(for: .seconds(ReconnectPolicy.slotRelease))) != nil else {
+                return attempt
+            }
         }
-        report(statusResult(session))
-        report(conflictResult(evidence: session.failure, robotAnswered: robot != nil))
+    }
+
+    private func connectOnce(engine: TLSEngine) async -> Attempt {
+        var attempt = Attempt(engine: engine)
+        let connection = RobotConnection(
+            endpoint: target.endpoint,
+            credentials: target.credentials,
+            policy: target.policy,
+            engine: engine
+        )
+        let watchdog = Task { [statusTimeout] in
+            try await Task.sleep(for: .seconds(statusTimeout))
+            await connection.disconnect()
+        }
+        defer { watchdog.cancel() }
+
+        connection.start()
+        for await event in connection.events {
+            switch event {
+            case .waitingForPermission:
+                break
+            case .certificate(let certificate):
+                attempt.certificate = certificate
+            case .secured(let details):
+                attempt.tls = details
+            case .loggedIn:
+                attempt.isLoggedIn = true
+            case .received(_, let payload):
+                attempt.messageCount += 1
+                attempt.state.apply(payload)
+                if attempt.state.hasCoreStatus { await connection.disconnect() }
+            case .closed(let failure):
+                attempt.failure = failure
+            }
+        }
+        return attempt
     }
 
     // MARK: 各項目の判定
 
-    private func permissionResult(
-        tcpFailure: ConnectionFailure?,
-        robotAnswered: Bool
-    ) -> DiagnosticResult {
-        switch tcpFailure {
+    private func permissionResult(_ attempt: Attempt, robotAnswered: Bool) -> DiagnosticResult {
+        switch attempt.failure {
         case .localNetworkDenied:
-            let failure = ConnectionFailure.localNetworkDenied
-            return .init(.localNetwork, .failed, failure.title, advice: failure.advice)
+            return .init(.localNetwork, failure: .localNetworkDenied)
         case .noResponse where !robotAnswered:
             return .init(
                 .localNetwork, .warning, "許可されているか判定できません",
@@ -206,10 +248,7 @@ public struct DiagnosticsRunner: Sendable {
         }
     }
 
-    private func reachabilityResult(
-        robot: DiscoveredRobot?,
-        tcpFailure: ConnectionFailure?
-    ) -> DiagnosticResult {
+    private func reachabilityResult(_ attempt: Attempt, robot: DiscoveredRobot?) -> DiagnosticResult {
         if let robot {
             guard robot.blid.caseInsensitiveCompare(target.credentials.blid) == .orderedSame else {
                 return .init(
@@ -223,27 +262,44 @@ public struct DiagnosticsRunner: Sendable {
                 detail: parts.isEmpty ? nil : parts.joined(separator: " / ")
             )
         }
-        switch tcpFailure {
-        case nil, .connectionRefused:
+        if attempt.reachedRobot || attempt.failure == .connectionRefused {
             return .init(
                 .reachability, .passed, "ルンバに届いています",
                 detail: "自己紹介（UDP 5678番）の応答はありませんでした"
             )
-        default:
-            let failure = ConnectionFailure.noResponse
-            return .init(.reachability, .failed, failure.title, advice: failure.advice)
         }
+        return .init(.reachability, failure: .noResponse)
     }
 
-    private func certificateResult(for certificate: CertificateSummary) -> DiagnosticResult {
+    private func tcpResult(_ attempt: Attempt) -> DiagnosticResult {
+        attempt.reachedRobot
+            ? .init(.tcp, .passed, "接続口は開いています")
+            : .init(.tcp, failure: attempt.failure ?? .noResponse)
+    }
+
+    private func tlsResult(_ attempt: Attempt) -> DiagnosticResult {
+        guard attempt.reachedRobot else { return blocked(.tls) }
+        if let tls = attempt.tls {
+            return .init(
+                .tls, .passed, "暗号化通信を確立できました",
+                detail: "\(tls.protocolName) / \(tls.cipherName)（\(tls.engine.title)）"
+            )
+        }
+        if case .certificateRejected = attempt.failure {
+            return .init(
+                .tls, .passed, "暗号方式は合っています",
+                detail: "証明書の確認で止めたため、暗号化通信は始めていません（\(attempt.engine.title)）"
+            )
+        }
+        return .init(.tls, failure: attempt.failure ?? .tlsStalled)
+    }
+
+    private func certificateResult(_ attempt: Attempt) -> DiagnosticResult {
+        guard let certificate = attempt.certificate else { return blocked(.certificate) }
         let period = [certificate.notBefore, certificate.notAfter]
             .map { $0.formatted(date: .numeric, time: .omitted) }
             .joined(separator: " 〜 ")
-        let policy = CertificatePolicy(mode: .pinned(
-            fingerprint: target.fingerprint,
-            allowsExpired: target.allowsExpiredCertificate
-        ))
-        switch policy.evaluate(certificate) {
+        switch target.policy.evaluate(certificate) {
         case .accepted:
             return .init(.certificate, .passed, "有効期限内で、登録した本体と一致します", detail: period)
         case .acceptedExpired:
@@ -257,17 +313,28 @@ public struct DiagnosticsRunner: Sendable {
         }
     }
 
-    private func statusResult(_ session: LoginSession) -> DiagnosticResult {
-        guard session.loggedIn else {
+    private func loginResult(_ attempt: Attempt) -> DiagnosticResult {
+        if attempt.isLoggedIn { return .init(.login, .passed, "認証を通りました") }
+        guard attempt.tls != nil else {
+            if case .certificateRejected = attempt.failure {
+                return .init(.login, .notChecked, "証明書に問題があるため、安全のため認証へ進んでいません")
+            }
+            return blocked(.login)
+        }
+        return .init(.login, failure: attempt.failure ?? .loginUnanswered)
+    }
+
+    private func statusResult(_ attempt: Attempt) -> DiagnosticResult {
+        guard attempt.isLoggedIn else {
             return .init(.status, .notChecked, "認証を通っていないため、確かめていません")
         }
-        if let percent = session.state.batteryPercent {
+        if let percent = attempt.state.batteryPercent {
             return .init(
                 .status, .passed, "電池残量 \(percent)% を受信しました",
-                detail: session.state.activity.title
+                detail: attempt.state.activity.title
             )
         }
-        if session.messageCount > 0 {
+        if attempt.messageCount > 0 {
             return .init(
                 .status, .warning, "通信はありますが、電池残量が届きません",
                 advice: "本体の準備に時間がかかっている可能性があります。1分ほど待って、もう一度診断してください。"
@@ -304,17 +371,14 @@ public struct DiagnosticsRunner: Sendable {
     }
 
     /// iPhoneから、ほかの機器の接続を直接知る方法はない。起きた現象から推定する。
-    private func conflictResult(
-        evidence: ConnectionFailure?,
-        robotAnswered: Bool
-    ) -> DiagnosticResult {
-        guard let evidence else {
+    private func conflictResult(_ attempt: Attempt, robotAnswered: Bool) -> DiagnosticResult {
+        guard let failure = attempt.failure else {
             return .init(.conflict, .passed, "競合の兆候はありません", detail: "接続できたことからの推定です")
         }
-        guard evidence.suggestsConflict else {
+        guard failure.suggestsConflict else {
             return .init(.conflict, .notChecked, "競合とは別の問題のため、判定していません")
         }
-        let isLikely = evidence == .connectionRefused && robotAnswered
+        let isLikely = failure == .connectionRefused && robotAnswered
         return .init(
             .conflict, .warning,
             isLikely ? "ほかのアプリが接続中の可能性が高いです" : "ほかのアプリが接続中かもしれません",
@@ -323,66 +387,7 @@ public struct DiagnosticsRunner: Sendable {
         )
     }
 
-    // MARK: 認証
-
-    private struct LoginSession {
-        var loggedIn = false
-        var failure: ConnectionFailure?
-        var state = RobotState()
-        var messageCount = 0
-    }
-
-    private func login() async -> LoginSession {
-        var session = LoginSession()
-        let connection = RobotConnection(
-            endpoint: target.endpoint,
-            credentials: target.credentials,
-            policy: CertificatePolicy(mode: .pinned(
-                fingerprint: target.fingerprint,
-                allowsExpired: target.allowsExpiredCertificate
-            ))
-        )
-        let watchdog = Task { [statusTimeout] in
-            try await Task.sleep(for: .seconds(statusTimeout))
-            await connection.disconnect()
-        }
-        defer { watchdog.cancel() }
-
-        connection.start()
-        for await event in connection.events {
-            switch event {
-            case .loggedIn:
-                session.loggedIn = true
-            case .received(_, let payload):
-                session.messageCount += 1
-                session.state.apply(payload)
-                if session.state.hasCoreStatus { await connection.disconnect() }
-            case .closed(let failure):
-                session.failure = failure
-            case .waitingForPermission, .secured:
-                break
-            }
-        }
-        return session
-    }
-
-    // MARK: 補助
-
-    /// 本体が接続枠を空けるまで少し待つ。
-    private func settle() async {
-        try? await Task.sleep(for: .seconds(1.5))
-    }
-
-    private func skip(
-        _ checks: [DiagnosticCheck],
-        because reason: String,
-        report: (DiagnosticResult) -> Void
-    ) {
-        for check in checks { report(.init(check, .notChecked, reason)) }
-    }
-
-    private static func connectionFailure(from error: any Error) -> ConnectionFailure {
-        if case .connection(let failure) = error as? RobotEnrollment.Failure { return failure }
-        return .other("診断")
+    private func blocked(_ check: DiagnosticCheck) -> DiagnosticResult {
+        .init(check, .notChecked, "手前の段階で止まったため、確かめていません")
     }
 }

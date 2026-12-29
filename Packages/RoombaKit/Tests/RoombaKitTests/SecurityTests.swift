@@ -20,6 +20,16 @@ struct CertificateTests {
         #expect(certificate.notAfter == Date(timeIntervalSince1970: 1_748_736_000))
     }
 
+    @Test("画面に出す指紋は、4文字ずつ・8組ごとに改行する")
+    func fingerprintLayout() {
+        let lines = certificate.formattedFingerprint.split(separator: "\n")
+        #expect(lines.count == 2)
+        #expect(lines.allSatisfy { $0.split(separator: " ").map(\.count) == Array(repeating: 4, count: 8) })
+        #expect(
+            certificate.formattedFingerprint.filter(\.isHexDigit).lowercased() == TestData.expiredCertificateFingerprint
+        )
+    }
+
     @Test("期限の読み取りがiOS標準の機能と一致する")
     func matchesSecurityFramework() throws {
         let native = try #require(

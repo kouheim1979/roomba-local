@@ -78,7 +78,7 @@ public struct CommandRecord: Sendable, Equatable, Identifiable {
         if command == .find, stage == .accepted {
             // 音を鳴らす指令は状態に変化が出ないため、受付まで確認できれば完了とする。
             finish(.confirmed, at: date)
-        } else if let problem = reasonForNotStarting(state.mission) {
+        } else if let problem = reasonForInaction(state.mission) {
             finish(.refused(problem), at: date)
         } else {
             finish(.unconfirmed, at: date)
@@ -105,15 +105,25 @@ public struct CommandRecord: Sendable, Equatable, Identifiable {
         // 前回の清掃のエラーが残っているだけの場合があるため、
         // 受付を確認したあとか、5秒以上たっても動かないときだけ「できない理由」とみなす。
         let hasSettled = stage == .accepted || date.timeIntervalSince(issuedAt) >= 5
-        if hasSettled, let problem = reasonForNotStarting(mission) {
+        if hasSettled, !ErrorCatalog.isMomentary(mission.notReadyCode),
+           let problem = reasonForInaction(mission) {
             finish(.refused(problem), at: date)
         }
     }
 
-    private func reasonForNotStarting(_ mission: MissionStatus?) -> RobotProblem? {
-        guard command == .start || command == .resume, let mission else { return nil }
-        return ErrorCatalog.startBlocker(for: mission.notReadyCode)
-            ?? ErrorCatalog.problem(for: mission.errorCode)
+    /// 本体が動かない理由。本体が理由を報告していなければ nil。
+    private func reasonForInaction(_ mission: MissionStatus?) -> RobotProblem? {
+        guard let mission else { return nil }
+        switch command {
+        case .start, .resume:
+            return ErrorCatalog.startBlocker(for: mission.notReadyCode)
+                ?? ErrorCatalog.problem(for: mission.errorCode)
+        case .dock where mission.notReadyCode == ErrorCatalog.lowBattery:
+            // 残量が少ないと、開始だけでなく帰還も受け付けないことがある。
+            return ErrorCatalog.startBlocker(for: mission.notReadyCode)
+        default:
+            return nil
+        }
     }
 
     private func isSatisfied(by mission: MissionStatus) -> Bool {

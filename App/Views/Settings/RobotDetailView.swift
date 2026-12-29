@@ -106,7 +106,7 @@ struct RobotDetailView: View {
         }
         .navigationTitle(profile.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .task { loadSecret() }
+        .task { await loadSecret() }
         .confirmationDialog("登録を削除しますか？", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
             Button("削除する", role: .destructive) { remove() }
         } message: {
@@ -114,9 +114,9 @@ struct RobotDetailView: View {
         }
     }
 
-    private func loadSecret() {
+    private func loadSecret() async {
         do {
-            secret = try KeychainStore.load(for: profile.id)
+            secret = try await KeychainStore.load(for: profile.id)
         } catch {
             message = error.localizedDescription
         }

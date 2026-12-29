@@ -26,12 +26,14 @@ jobs:
         run: python3 Tools/privacy_check.py --history
 
   build:
-    name: ビルドと試験
+    name: ビルドと通信部分の試験
     needs: privacy
     # GitHubの標準ランナー。公開リポジトリでは無料で使える。
     # 名前の最後に -xlarge や -large が付くものは有料なので使わないこと。
-    runs-on: xcode-27
-    timeout-minutes: 60
+    # Appleシリコンの macos-26 は混雑して始まらないことがあるため、空いているIntelのほうを使う。
+    # Intelの提供が終わったら macos-26 に変える（できるアプリは同じ）。
+    runs-on: macos-26-intel
+    timeout-minutes: 40
     env:
       OUTPUT: ${{ github.workspace }}/output
     steps:
@@ -44,21 +46,12 @@ jobs:
           sw_vers
           xcodebuild -version
           swift --version
-          mkdir -p "$OUTPUT/logs" "$OUTPUT/screenshots"
-
-      - name: 通信部分の試験（疑似ルンバを使用）
-        env:
-          FAKE_ROOMBA_PORT: "18883"
-        run: |
-          set -o pipefail
-          Tools/start_fake_robots.sh "$FAKE_ROOMBA_PORT" "$OUTPUT/logs/fake-kit"
-          swift test --package-path Packages/RoombaKit 2>&1 | tee "$OUTPUT/logs/kit-tests.log"
 
       - name: iPhone用のビルド（署名なし）
         run: Tools/build_ipa.sh "$OUTPUT"
 
-      - name: 画面の試験（シミュレーターと疑似ルンバ）
-        run: Tools/run_ui_tests.sh "$OUTPUT"
+      - name: 通信部分の試験（疑似ルンバを使用）
+        run: Tools/run_kit_tests.sh mac "$OUTPUT"
 
       - name: 結果の保存
         if: ${{ !cancelled() }}
@@ -67,7 +60,6 @@ jobs:
           name: RoombaLocal
           path: |
             output/RoombaLocal-unsigned.ipa
-            output/screenshots
             output/logs
           if-no-files-found: warn
           retention-days: 30

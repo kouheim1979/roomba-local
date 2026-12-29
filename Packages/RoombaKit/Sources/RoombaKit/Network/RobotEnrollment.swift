@@ -1,5 +1,4 @@
 import Foundation
-import Network
 
 /// 登録時だけに使う、本体との短いやりとり。
 ///
@@ -7,13 +6,16 @@ import Network
 /// 認証情報や操作指令を送ることはありません。
 public enum RobotEnrollment {
     public struct Inspection: Sendable, Equatable {
-        public let certificate: CertificateSummary
         public let tls: TLSDetails
+
+        public var certificate: CertificateSummary { tls.certificate }
     }
 
     public struct PasswordResult: Sendable {
         public let password: String
-        public let certificate: CertificateSummary
+        public let tls: TLSDetails
+
+        public var certificate: CertificateSummary { tls.certificate }
     }
 
     public enum Failure: Error, Sendable, Equatable {
@@ -23,59 +25,90 @@ public enum RobotEnrollment {
     }
 
     /// 証明書だけを読み取って、すぐに切断する。
+    ///
+    /// - Parameter engine: nil なら、標準方式・互換方式の順に試し、つながったほうを返す。
     public static func inspect(
         _ endpoint: RobotEndpoint,
+        engine: TLSEngine? = nil,
         timeout: TimeInterval = 30
     ) async throws -> Inspection {
-        let session = SecureExchange(endpoint: endpoint, request: nil, timeout: timeout)
-        let outcome = try await session.run()
-        return Inspection(certificate: outcome.certificate, tls: outcome.tls)
+        let outcome = try await exchange(endpoint, engine: engine, request: nil, timeout: timeout)
+        return Inspection(tls: outcome.tls)
     }
 
     /// HOMEボタン長押しのあとに、本体からパスワードを受け取る。
     public static func requestPassword(
         from endpoint: RobotEndpoint,
+        engine: TLSEngine? = nil,
         timeout: TimeInterval = 30
     ) async throws -> PasswordResult {
-        let session = SecureExchange(
-            endpoint: endpoint,
-            request: PasswordExchange.request,
-            timeout: timeout
+        let outcome = try await exchange(
+            endpoint, engine: engine, request: PasswordExchange.request, timeout: timeout
         )
-        let outcome = try await session.run()
         guard let password = outcome.password else { throw Failure.notInPairingMode }
-        return PasswordResult(password: password, certificate: outcome.certificate)
+        return PasswordResult(password: password, tls: outcome.tls)
+    }
+
+    /// 1回やりとりする。すぐに直る見込みのある失敗だけ、少し待ってやり直す。
+    private static func exchange(
+        _ endpoint: RobotEndpoint,
+        engine: TLSEngine?,
+        request: Data?,
+        timeout: TimeInterval
+    ) async throws -> SecureExchange.Outcome {
+        var remaining = engine.map { [$0] } ?? TLSEngine.allCases
+        var refusals = 0
+        while true {
+            do {
+                return try await SecureExchange(
+                    endpoint: endpoint, engine: remaining[0], request: request, timeout: timeout
+                ).run()
+            } catch Failure.connection(.connectionRefused) where refusals < 2 {
+                // 前の接続を本体が片づけるまで、断られることがある。
+                refusals += 1
+            } catch Failure.connection(let failure) where remaining.count > 1 && failure.mayBeCipherMismatch {
+                remaining.removeFirst()
+            }
+            try await Task.sleep(for: .seconds(ReconnectPolicy.slotRelease))
+        }
+    }
+}
+
+extension ConnectionFailure {
+    /// 暗号方式が合わないときにも起きうる失敗か。
+    ///
+    /// 断る合図を送らずに切る本体や、黙ったままの本体も考えられるため、それらも含める。
+    var mayBeCipherMismatch: Bool {
+        switch self {
+        case .tlsHandshakeFailed, .closedDuringHandshake, .tlsStalled: true
+        default: false
+        }
     }
 }
 
 /// TLSでつなぎ、必要なら電文を1つ送って返事を待つ。1回で使い捨てる。
 private final class SecureExchange: @unchecked Sendable {
-    struct Outcome {
-        var certificate: CertificateSummary
+    struct Outcome: Sendable {
         var tls: TLSDetails
         var password: String?
     }
 
     private let queue: DispatchQueue
-    private let inspector: TLSInspector
-    private let connection: NWConnection?
+    private let channel: SecureChannel
     private let request: Data?
     private let timeout: TimeInterval
     private var received: [UInt8] = []
     private var waiter: CheckedContinuation<Outcome, any Error>?
     private var details: TLSDetails?
+    private var hasCertificate = false
     private var isWaitingForPermission = false
 
-    init(endpoint: RobotEndpoint, request: Data?, timeout: TimeInterval) {
+    init(endpoint: RobotEndpoint, engine: TLSEngine, request: Data?, timeout: TimeInterval) {
         let queue = DispatchQueue(label: "RoombaLocal.enrollment", qos: .userInitiated)
-        let inspector = TLSInspector(policy: .inspection)
         self.queue = queue
-        self.inspector = inspector
         self.request = request
         self.timeout = timeout
-        connection = NWEndpoint.robot(host: endpoint.host, port: endpoint.port).map {
-            NWConnection(to: $0, using: inspector.makeParameters(queue: queue))
-        }
+        channel = SecureChannel(endpoint: endpoint, engine: engine, policy: .inspection, queue: queue)
     }
 
     func run() async throws -> Outcome {
@@ -83,7 +116,11 @@ private final class SecureExchange: @unchecked Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async { [self] in
                     waiter = continuation
-                    begin()
+                    channel.start { [self] in handle($0) }
+                    queue.asyncAfter(deadline: .now() + SecureChannel.certificateTimeout) { [self] in
+                        if !hasCertificate, !isWaitingForPermission { timeUp() }
+                    }
+                    queue.asyncAfter(deadline: .now() + timeout) { [self] in timeUp() }
                 }
             }
         } onCancel: {
@@ -91,86 +128,62 @@ private final class SecureExchange: @unchecked Sendable {
         }
     }
 
-    private func begin() {
-        guard let connection else {
-            fail(RobotEnrollment.Failure.connection(.noResponse))
-            return
+    private func handle(_ event: SecureChannel.Event) {
+        guard waiter != nil else { return }
+        switch event {
+        case .waitingForPermission:
+            isWaitingForPermission = true
+        case .certificate:
+            hasCertificate = true
+        case .secured(let details):
+            secured(details)
+        case .received(let data):
+            accept(data)
+        case .linkUsable:
+            break
+        case .closed(let failure):
+            // 暗号化通信はできたのに返事をせずに切るのは、受け渡しモードでないとき。
+            fail(details != nil && failure == .closedByRobot
+                ? RobotEnrollment.Failure.notInPairingMode
+                : RobotEnrollment.Failure.connection(failure))
         }
-        connection.stateUpdateHandler = { [self] state in changed(to: state) }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + timeout) { [self] in timeUp() }
     }
 
     private func timeUp() {
         guard waiter != nil else { return }
         if details != nil {
-            // 暗号化通信はできたのに返事がない。受け渡しモードでない機種は黙っている。
+            // 受け渡しモードでない機種には、黙っているものがある。
             fail(RobotEnrollment.Failure.notInPairingMode)
-        } else if isWaitingForPermission {
+        } else if isWaitingForPermission, !hasCertificate {
             fail(RobotEnrollment.Failure.connection(.localNetworkDenied))
         } else {
-            fail(RobotEnrollment.Failure.connection(
-                inspector.certificate == nil ? .noResponse : .tlsStalled
-            ))
+            fail(RobotEnrollment.Failure.connection(.tlsStalled))
         }
     }
 
-    private func changed(to state: NWConnection.State) {
-        switch state {
-        case .waiting(let error):
-            if connection?.currentPath?.unsatisfiedReason == .localNetworkDenied {
-                isWaitingForPermission = true
-            } else {
-                fail(RobotEnrollment.Failure.connection(inspector.explain(error)))
-            }
-        case .failed(let error):
-            fail(RobotEnrollment.Failure.connection(inspector.explain(error)))
-        case .ready:
-            secured()
-        default:
-            break
-        }
-    }
-
-    private func secured() {
-        guard let connection, let details = inspector.details(of: connection),
-              let certificate = details.certificate
-        else {
-            fail(RobotEnrollment.Failure.connection(.certificateRejected(.unreadable)))
-            return
-        }
+    private func secured(_ details: TLSDetails) {
         self.details = details
         guard let request else {
-            succeed(Outcome(certificate: certificate, tls: details, password: nil))
+            succeed(Outcome(tls: details, password: nil))
             return
         }
-        connection.send(content: request, completion: .contentProcessed { [self] error in
-            if let error {
-                fail(RobotEnrollment.Failure.connection(ConnectionFailure(error)))
-            }
-        })
-        receive(certificate: certificate, details: details)
+        channel.send(request) { [self] failure in
+            if let failure { fail(RobotEnrollment.Failure.connection(failure)) }
+        }
     }
 
-    private func receive(certificate: CertificateSummary, details: TLSDetails) {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 1024) {
-            [self] data, _, isComplete, error in
-            guard waiter != nil else { return }
-            received.append(contentsOf: data ?? Data())
-            switch PasswordExchange.parse(received) {
-            case .password(let password):
-                succeed(Outcome(certificate: certificate, tls: details, password: password))
-            case .unavailable:
-                fail(RobotEnrollment.Failure.notInPairingMode)
-            case .malformed:
-                fail(RobotEnrollment.Failure.connection(.malformedData))
-            case .incomplete:
-                if error != nil || isComplete {
-                    fail(RobotEnrollment.Failure.notInPairingMode)
-                } else {
-                    receive(certificate: certificate, details: details)
-                }
-            }
+    private func accept(_ data: Data) {
+        guard let details else { return }
+        received.append(contentsOf: data)
+        switch PasswordExchange.parse(received) {
+        case .password(let password):
+            succeed(Outcome(tls: details, password: password))
+        case .unavailable:
+            fail(RobotEnrollment.Failure.notInPairingMode)
+        case .malformed:
+            fail(RobotEnrollment.Failure.connection(.malformedData))
+        case .incomplete:
+            break
         }
     }
 
@@ -186,7 +199,6 @@ private final class SecureExchange: @unchecked Sendable {
 
     private func close() {
         waiter = nil
-        connection?.stateUpdateHandler = nil
-        connection?.cancel()
+        channel.cancel()
     }
 }

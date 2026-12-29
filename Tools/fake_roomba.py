@@ -4,11 +4,13 @@
 これは「模擬」です。実機の動作を保証するものではありません。
 次の公開情報に合わせて作っています。
 
-* TLS 1.2・AES128-SHA256（RSA鍵交換）だけを受け付ける
-    dorita980 の既定暗号、および同プロジェクトの issue #191
+* TLS 1.2・RSA鍵交換だけを受け付け、再ネゴシエーション情報の拡張を返さない
+    dorita980 の既定暗号（AES128-SHA256）、および同プロジェクトの issue #191
+    （詳しくは legacy_tls.py）
 * 証明書は自前の認証局が署名し、本体のBLIDがCNに入る
 * MQTT 3.1.1。ユーザー名とクライアントIDはBLID
 * 同時接続は1台だけ。2台目のTCP接続は拒否する
+    切断の直後も数秒は拒否することがある（asnowfix/home-automation による i7 の実測）
 * 状態は wifistat と $aws/things/<BLID>/shadow/update に、数秒おきに分割して届く
     home-assistant/core issue #195874 に掲載された 960 の通信記録の順序と項目
 * 認証情報の読み出しは HOME ボタン長押し後だけ応答する
@@ -29,7 +31,6 @@ import contextlib
 import json
 import os
 import shutil
-import ssl
 import struct
 import subprocess
 import sys
@@ -37,6 +38,8 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from legacy_tls import SUITES, Identity, LegacyTLSStream, TLSError
 
 DUMMY_BLID = "0123456789ABCDEF"
 DUMMY_PASSWORD = ":1:1700000000:DummyPassword000"
@@ -319,6 +322,7 @@ class FakeRoomba:
 
     def __init__(self, options: argparse.Namespace) -> None:
         self.options = options
+        self.started_at = time.monotonic()
         self.model = RobotModel(
             blid=options.blid,
             name=options.name,
@@ -330,17 +334,19 @@ class FakeRoomba:
             ignore_commands=options.ignore_commands,
         )
         self.home_pressed = options.home_pressed
-        self.client: asyncio.StreamWriter | None = None
+        self.client: LegacyTLSStream | None = None
         self.occupied = False
         self.server: asyncio.Server | None = None
-        self.context: ssl.SSLContext | None = None
+        self.identity: Identity | None = None
+        self.suites = [SUITES[name] for name in options.ciphers.split(":")]
         self.motion: asyncio.Task | None = None
 
     # -- 共通 ---------------------------------------------------------------
 
     def log(self, text: str) -> None:
         """試験ログ。識別子・パスワード・アドレスは出力しない。"""
-        print(f"[fake-roomba:{self.options.label}] {text}", flush=True)
+        elapsed = time.monotonic() - self.started_at
+        print(f"[fake-roomba:{self.options.label} {elapsed:7.2f}秒] {text}", flush=True)
 
     async def pause(self, seconds: float) -> None:
         await asyncio.sleep(seconds / self.model.speed)
@@ -360,7 +366,7 @@ class FakeRoomba:
         try:
             writer.write(publish_packet(topic, payload))
             await writer.drain()
-        except (ConnectionError, ssl.SSLError):
+        except ConnectionError:
             self.client = None
 
     # -- 起動 ---------------------------------------------------------------
@@ -370,12 +376,7 @@ class FakeRoomba:
             chain, key = make_certificates(
                 Path(temporary), self.options.blid, self.options.cert
             )
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.minimum_version = ssl.TLSVersion.TLSv1_2
-            context.maximum_version = ssl.TLSVersion.TLSv1_2
-            context.set_ciphers(self.options.ciphers)
-            context.load_cert_chain(chain, key)
-            self.context = context
+            self.identity = Identity.load(chain, key)
 
             await self.listen()
             transport = await self.start_discovery()
@@ -395,7 +396,6 @@ class FakeRoomba:
                 self.handle_client,
                 self.options.bind,
                 self.options.port,
-                ssl=self.context,
                 reuse_address=True,
                 backlog=1,
             )
@@ -441,17 +441,22 @@ class FakeRoomba:
     # -- 接続処理 -----------------------------------------------------------
 
     async def handle_client(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self, raw_reader: asyncio.StreamReader, raw_writer: asyncio.StreamWriter
     ) -> None:
         if self.occupied:
-            writer.close()
+            raw_writer.close()
             return
         self.occupied = True
+        self.log("接続を受け付けました")
         await self.stop_listening()
-        cipher = writer.get_extra_info("cipher")
-        self.log(f"TLS確立 {cipher[1]} {cipher[0]}")
         tasks: list[asyncio.Task] = []
         try:
+            async with asyncio.timeout(30):
+                reader = writer = await LegacyTLSStream.accept(
+                    raw_reader, raw_writer, self.identity, self.suites,
+                    self.options.silent_on_mismatch,
+                )
+            self.log(f"TLS確立 TLSv1.2 {reader.suite.name}")
             async with asyncio.timeout(15):
                 first, body = await read_packet(reader)
             if first == 0xF0:
@@ -466,22 +471,27 @@ class FakeRoomba:
             tasks.append(asyncio.create_task(self.announce()))
             tasks.append(asyncio.create_task(self.heartbeat()))
             await self.serve(reader, writer)
+        except TLSError as error:
+            self.log(f"暗号化を始められず切断（{error}）")
         except (asyncio.IncompleteReadError, ConnectionError, TimeoutError,
-                ssl.SSLError, ValueError) as error:
+                ValueError) as error:
             self.log(f"切断 ({type(error).__name__})")
         finally:
             for task in tasks:
                 task.cancel()
+            if self.client is not None:
+                self.client.close()
             self.client = None
-            writer.close()
+            raw_writer.close()
             with contextlib.suppress(Exception):
-                await asyncio.wait_for(writer.wait_closed(), 2)
+                await asyncio.wait_for(raw_writer.wait_closed(), 2)
+            await asyncio.sleep(self.options.refuse_after_close)
             self.occupied = False
             await self.listen()
             self.log("待受に戻りました")
 
     async def answer_password(
-        self, writer: asyncio.StreamWriter, body: bytes
+        self, writer: LegacyTLSStream, body: bytes
     ) -> None:
         if body != PASSWORD_REQUEST[2:]:
             self.log("認証情報の要求が不正です")
@@ -509,7 +519,7 @@ class FakeRoomba:
         self.log("認証情報を渡しました（値は記録しません）")
 
     async def accept_connect(
-        self, writer: asyncio.StreamWriter, body: bytes
+        self, writer: LegacyTLSStream, body: bytes
     ) -> bool:
         protocol, offset = take_string(body, 0)
         level, flags = body[offset], body[offset + 1]
@@ -531,6 +541,7 @@ class FakeRoomba:
             or password != self.options.password.encode()
         ):
             code = 4
+        code = code or self.options.reject_code
         if self.options.never_answer_connect:
             await asyncio.sleep(60)
             return False
@@ -540,7 +551,7 @@ class FakeRoomba:
         return code == 0
 
     async def serve(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self, reader: LegacyTLSStream, writer: LegacyTLSStream
     ) -> None:
         deadline = (
             time.monotonic() + self.options.drop_after
@@ -718,7 +729,10 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--password", default=DUMMY_PASSWORD)
     parser.add_argument("--name", default="テスト用ルンバ")
     parser.add_argument("--cert", choices=sorted(VALIDITY), default="valid")
-    parser.add_argument("--ciphers", default="AES128-SHA256")
+    parser.add_argument("--ciphers", default=":".join(SUITES),
+                        help="受け付ける暗号方式（: 区切り）")
+    parser.add_argument("--silent-on-mismatch", action="store_true",
+                        help="暗号方式が合わない相手には、断る合図を送らずに黙り込む")
     parser.add_argument("--speed", type=float, default=1.0, help="時間の進み方の倍率")
     parser.add_argument("--battery", type=float, default=87.0)
     parser.add_argument("--bin-full", action="store_true")
@@ -735,6 +749,10 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--never-answer-connect", action="store_true")
     parser.add_argument("--drop-after", type=float, default=0.0,
                         help="接続からこの秒数で回線を切る")
+    parser.add_argument("--refuse-after-close", type=float, default=0.0,
+                        help="切断のあと、この秒数だけ次の接続を断る")
+    parser.add_argument("--reject-code", type=int, default=0,
+                        help="正しい認証情報でも、この番号でログインを断る")
     return parser.parse_args()
 
 

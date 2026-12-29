@@ -17,6 +17,7 @@ struct RoombaStatusWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: SnapshotStore.widgetKind, provider: StatusProvider()) { entry in
             StatusWidgetView(entry: entry)
+                .tint(Color(.brand))
                 .containerBackground(for: .widget) { Color(.systemBackground) }
         }
         .configurationDisplayName("ルンバの状態")

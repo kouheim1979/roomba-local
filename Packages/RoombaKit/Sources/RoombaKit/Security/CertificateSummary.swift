@@ -50,14 +50,10 @@ public struct CertificateSummary: Codable, Sendable, Equatable {
 
     /// 画面表示用に4文字ずつ区切った指紋。
     public var formattedFingerprint: String {
-        stride(from: 0, to: fingerprint.count, by: 4).map { offset in
-            let start = fingerprint.index(fingerprint.startIndex, offsetBy: offset)
-            let end = fingerprint.index(start, offsetBy: 4, limitedBy: fingerprint.endIndex)
-                ?? fingerprint.endIndex
-            return String(fingerprint[start..<end])
-        }
-        .joined(separator: " ")
-        .uppercased()
+        let groups = fingerprint.uppercased().chunked(into: 4)
+        return groups.map { String($0) }.chunked(into: 8)
+            .map { $0.joined(separator: " ") }
+            .joined(separator: "\n")
     }
 
     /// 証明書の名前に、この本体のBLIDが入っているか。
@@ -188,5 +184,19 @@ enum X509Reader {
             throw X509ReadError.unreadableDate
         }
         return date
+    }
+}
+
+private extension Collection {
+    /// 先頭から決まった数ずつに分ける。
+    func chunked(into size: Int) -> [SubSequence] {
+        var chunks: [SubSequence] = []
+        var start = startIndex
+        while start != endIndex {
+            let end = index(start, offsetBy: size, limitedBy: endIndex) ?? endIndex
+            chunks.append(self[start..<end])
+            start = end
+        }
+        return chunks
     }
 }

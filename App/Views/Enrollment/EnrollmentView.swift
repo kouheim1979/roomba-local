@@ -47,7 +47,7 @@ struct EnrollmentView: View {
         .interactiveDismissDisabled(model.isWorking)
         .task { await app.pauseConnection() }
         .onDisappear {
-            model.stopScan()
+            model.close()
             app.resumeConnection()
         }
     }
@@ -73,7 +73,7 @@ private struct StepIndicator: View {
                 ForEach(EnrollmentModel.Step.allCases, id: \.rawValue) { item in
                     VStack(spacing: 6) {
                         Capsule()
-                            .fill(item.rawValue <= step.rawValue ? Color.accentColor : Color(.tertiarySystemFill))
+                            .fill(item.rawValue <= step.rawValue ? Color(.brand) : Color(.tertiarySystemFill))
                             .frame(height: 5)
                         Text(Self.titles[item.rawValue])
                             .font(.caption.weight(item == step ? .semibold : .regular))
@@ -170,6 +170,18 @@ private struct CredentialsStep: View {
             .listRowInsets(EdgeInsets())
         }
 
+        if model.isPreparing {
+            Section {
+                HStack {
+                    Text("本体につながるか確かめています…")
+                    Spacer()
+                    ProgressView()
+                }
+            } footer: {
+                Text("終わるまで、HOMEボタンを押さずにお待ちください。")
+            }
+        }
+
         switch model.method {
         case .homeButton:
             Section {
@@ -209,7 +221,7 @@ private struct CredentialsStep: View {
                 if model.isWorking { ProgressView() }
             }
         }
-        .disabled(model.isWorking)
+        .disabled(model.isWorking || model.isPreparing)
         .accessibilityIdentifier(id)
     }
 }

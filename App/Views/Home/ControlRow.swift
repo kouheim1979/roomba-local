@@ -108,6 +108,12 @@ struct StatusCard: View {
         ValueRow(title: "運転状態", value: state.activity.title, systemImage: "circle.circle")
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("activityRow")
+        if let note = state.timeNote {
+            Text(note)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
         Divider()
         ValueRow(
             title: "充電",

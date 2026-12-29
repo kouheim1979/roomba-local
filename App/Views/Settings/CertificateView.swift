@@ -26,6 +26,8 @@ struct CertificateDetails: View {
             Text(certificate.formattedFingerprint)
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
+                .minimumScaleFactor(0.6)
+                .lineLimit(2)
                 .textSelection(.enabled)
         }
     }

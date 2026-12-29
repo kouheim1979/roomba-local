@@ -20,9 +20,12 @@ final class DiagnosticsModel {
             message = reasonForNotRunning(in: app)
             return
         }
+        isRunning = true
+        defer { isRunning = false }
+
         let secret: RobotSecret
         do {
-            guard let stored = try KeychainStore.load(for: session.profile.id) else {
+            guard let stored = try await KeychainStore.load(for: session.profile.id) else {
                 message = "認証情報が見つかりません。「設定」から登録し直してください。"
                 return
             }
@@ -32,7 +35,6 @@ final class DiagnosticsModel {
             return
         }
 
-        isRunning = true
         results = [:]
         finishedAt = nil
         let lastCommand = session.latestCommand
@@ -45,12 +47,12 @@ final class DiagnosticsModel {
             credentials: secret.credentials,
             fingerprint: secret.certificate.fingerprint,
             allowsExpiredCertificate: secret.allowsExpiredCertificate,
+            engine: session.profile.tlsEngine ?? .modern,
             lastCommand: lastCommand
         ))
         for await result in runner.run() { results[result.check] = result }
 
         finishedAt = .now
-        isRunning = false
         app.resumeConnection()
     }
 

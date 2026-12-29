@@ -8,6 +8,8 @@ struct RobotProfile: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     var displayName: String
     var host: String
+    /// この本体とつながった暗号化の仕組み。まだつないでいなければ nil。
+    var tlsEngine: TLSEngine?
     var sku: String?
     var firmware: String?
     var addedAt: Date
@@ -18,6 +20,7 @@ struct RobotProfile: Codable, Identifiable, Hashable, Sendable {
         id: UUID = UUID(),
         displayName: String,
         host: String,
+        tlsEngine: TLSEngine? = nil,
         sku: String? = nil,
         firmware: String? = nil,
         addedAt: Date = .now,
@@ -26,6 +29,7 @@ struct RobotProfile: Codable, Identifiable, Hashable, Sendable {
         self.id = id
         self.displayName = displayName
         self.host = host
+        self.tlsEngine = tlsEngine
         self.sku = sku
         self.firmware = firmware
         self.addedAt = addedAt

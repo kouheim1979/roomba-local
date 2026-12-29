@@ -9,7 +9,9 @@ let package = Package(
         .library(name: "RoombaKit", targets: ["RoombaKit"])
     ],
     targets: [
-        .target(name: "RoombaKit"),
+        // iOS標準の旧TLS機能を呼ぶための薄い層。外部のライブラリは含まない。
+        .target(name: "LegacyTLS", linkerSettings: [.linkedFramework("Security")]),
+        .target(name: "RoombaKit", dependencies: ["LegacyTLS"]),
         .testTarget(name: "RoombaKitTests", dependencies: ["RoombaKit"])
     ]
 )

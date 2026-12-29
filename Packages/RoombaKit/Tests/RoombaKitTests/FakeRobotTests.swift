@@ -17,6 +17,12 @@ enum FakeRobot {
     static var dropping: RobotEndpoint { endpoint(3) }
     /// 指令を無視し、SUBACKも返さない本体。
     static var unresponsive: RobotEndpoint { endpoint(4) }
+    /// 0x003C（AES128-SHA256）だけを受け付ける本体。
+    static var onlySHA256: RobotEndpoint { endpoint(5) }
+    /// 切断のあと、3秒ほど次の接続を断る本体。
+    static var slowRelease: RobotEndpoint { endpoint(6) }
+    /// AES128-SHA256だけを受け付け、合わない相手には何も答えない本体。
+    static var silentOnMismatch: RobotEndpoint { endpoint(7) }
     /// 何も待ち受けていない口。
     static var closed: RobotEndpoint { endpoint(9) }
 
@@ -29,14 +35,14 @@ enum FakeRobot {
 ///
 /// 相手は模擬です。ここに合格しても、実機での動作を保証するものではありません。
 /// 環境変数 `FAKE_ROOMBA_PORT` があるときだけ実行します。
-/// 起動方法は Tools/start_fake_robots.sh を参照してください。
+/// Tools/run_kit_tests.sh が、疑似ルンバの起動から試験までをまとめて行います。
 @Suite("疑似ルンバとの通信", .serialized, .enabled(if: FakeRobot.isAvailable))
 struct FakeRobotTests {
     private let credentials = RobotCredentials(blid: TestData.blid, password: TestData.password)
 
-    /// 前の接続の後片づけが終わるのを待つ。
+    /// 相手が前の接続を片づけ、次を受け付けるようになるのを待つ。
     private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(1500))
     }
 
     private func pinnedPolicy(
@@ -48,22 +54,48 @@ struct FakeRobotTests {
         return CertificatePolicy(mode: .pinned(fingerprint: fingerprint, allowsExpired: allowsExpired))
     }
 
-    @Test("960と同じ古い暗号方式だけの相手と、暗号化通信ができる")
-    func legacyCipher() async throws {
-        let inspection = try await RobotEnrollment.inspect(FakeRobot.main)
+    @Test("RSA鍵交換だけの古い相手と、どちらの仕組みでも暗号化通信ができる", arguments: TLSEngine.allCases)
+    func legacyRobot(engine: TLSEngine) async throws {
+        let inspection = try await RobotEnrollment.inspect(FakeRobot.main, engine: engine)
+        #expect(inspection.tls.engine == engine)
         #expect(inspection.tls.protocolName == "TLS 1.2")
-        #expect(inspection.tls.cipherName == "RSA_WITH_AES_128_CBC_SHA256")
+        #expect(inspection.tls.cipherName.hasPrefix("RSA_WITH_AES_"))
         #expect(inspection.certificate.belongs(to: TestData.blid))
         #expect(inspection.certificate.issuer == "Fake Roomba CA")
         #expect(inspection.certificate.validity() == .valid)
+        print("暗号方式（\(engine.title)）: \(inspection.tls.cipherName)")
         try await settle()
     }
 
-    @Test("HOMEボタンを押した本体から認証情報を受け取る")
-    func passwordRetrieval() async throws {
-        let result = try await RobotEnrollment.requestPassword(from: FakeRobot.main)
+    /// 0x003C は、dorita980 が960に使う既定の方式。
+    @Test("AES128-SHA256だけの相手には、仕組みを切り替えてつなぐ")
+    func engineFallback() async throws {
+        let inspection = try await RobotEnrollment.inspect(FakeRobot.onlySHA256)
+        #expect(inspection.tls.cipherName == "RSA_WITH_AES_128_CBC_SHA256")
+        print("AES128-SHA256だけの相手: \(inspection.tls.engine.title)でつながった")
+        try await settle()
+    }
+
+    @Test("暗号方式が合わないと黙り込む相手にも、見切りをつけて切り替える")
+    func engineFallbackAfterSilence() async throws {
+        let inspection = try await RobotEnrollment.inspect(FakeRobot.silentOnMismatch)
+        #expect(inspection.tls.cipherName == "RSA_WITH_AES_128_CBC_SHA256")
+        try await settle()
+    }
+
+    @Test("切断直後に断られても、少し待ってつなぎ直す")
+    func slowRelease() async throws {
+        _ = try await RobotEnrollment.inspect(FakeRobot.slowRelease)
+        let second = try await RobotEnrollment.inspect(FakeRobot.slowRelease)
+        #expect(second.certificate.belongs(to: TestData.blid))
+    }
+
+    @Test("HOMEボタンを押した本体から認証情報を受け取る", arguments: TLSEngine.allCases)
+    func passwordRetrieval(engine: TLSEngine) async throws {
+        let result = try await RobotEnrollment.requestPassword(from: FakeRobot.main, engine: engine)
         #expect(result.password == TestData.password)
         #expect(result.certificate.belongs(to: TestData.blid))
+        #expect(result.tls.engine == engine)
         try await settle()
     }
 
@@ -75,11 +107,11 @@ struct FakeRobotTests {
         try await settle()
     }
 
-    @Test("接続から状態の受信、開始、一時停止、再開、帰還まで通す")
-    func fullSession() async throws {
+    @Test("接続から状態の受信、開始、一時停止、再開、帰還まで通す", arguments: TLSEngine.allCases)
+    func fullSession(engine: TLSEngine) async throws {
         let policy = try await pinnedPolicy(for: FakeRobot.main)
         let connection = RobotConnection(
-            endpoint: FakeRobot.main, credentials: credentials, policy: policy
+            endpoint: FakeRobot.main, credentials: credentials, policy: policy, engine: engine
         )
         var state = RobotState()
         var events: [String] = []
@@ -92,9 +124,12 @@ struct FakeRobotTests {
             switch event {
             case .waitingForPermission:
                 events.append("permission")
+            case .certificate(let certificate):
+                events.append("certificate")
+                #expect(certificate.belongs(to: TestData.blid))
             case .secured(let details):
                 events.append("secured")
-                #expect(details.cipherName == "RSA_WITH_AES_128_CBC_SHA256")
+                #expect(details.engine == engine)
                 #expect(!details.usedExpiredCertificate)
             case .loggedIn:
                 events.append("loggedIn")
@@ -120,7 +155,7 @@ struct FakeRobotTests {
                 #expect(failure == nil)
             }
         }
-        #expect(events == ["secured", "loggedIn", "closed"])
+        #expect(events == ["certificate", "secured", "loggedIn", "closed"])
         #expect(confirmed == [.start, .pause, .resume, .pause, .dock])
         #expect(state.batteryPercent != nil)
         #expect(state.lastCommand?.initiator == "localApp")
@@ -158,9 +193,12 @@ struct FakeRobotTests {
         of endpoint: RobotEndpoint,
         credentials: RobotCredentials,
         policy: CertificatePolicy,
+        engine: TLSEngine = .modern,
         disconnectAfterLogin: Bool = true
     ) async -> (failure: ConnectionFailure?, stages: [String]) {
-        let connection = RobotConnection(endpoint: endpoint, credentials: credentials, policy: policy)
+        let connection = RobotConnection(
+            endpoint: endpoint, credentials: credentials, policy: policy, engine: engine
+        )
         var failure: ConnectionFailure?
         var stages: [String] = []
         connection.start()
@@ -171,7 +209,7 @@ struct FakeRobotTests {
                 stages.append("loggedIn")
                 if disconnectAfterLogin { await connection.disconnect() }
             case .closed(let reason): failure = reason
-            case .waitingForPermission, .received: break
+            case .waitingForPermission, .certificate, .received: break
             }
         }
         return (failure, stages)
@@ -190,21 +228,25 @@ struct FakeRobotTests {
         try await settle()
     }
 
-    @Test("登録と違う証明書の相手には、認証情報を送らない")
-    func pinMismatch() async throws {
+    @Test("登録と違う証明書の相手には、認証情報を送らない", arguments: TLSEngine.allCases)
+    func pinMismatch(engine: TLSEngine) async throws {
         let policy = CertificatePolicy(mode: .pinned(
             fingerprint: String(repeating: "0", count: 64), allowsExpired: true
         ))
-        let result = await outcome(of: FakeRobot.main, credentials: credentials, policy: policy)
+        let result = await outcome(
+            of: FakeRobot.main, credentials: credentials, policy: policy, engine: engine
+        )
         #expect(result.failure == .certificateRejected(.fingerprintMismatch))
         #expect(result.stages.isEmpty, "暗号化通信が成立する前に止まる")
         try await settle()
     }
 
-    @Test("期限切れの証明書は、許可がなければ止める")
-    func expiredRejected() async throws {
+    @Test("期限切れの証明書は、許可がなければ止める", arguments: TLSEngine.allCases)
+    func expiredRejected(engine: TLSEngine) async throws {
         let policy = try await pinnedPolicy(for: FakeRobot.expired)
-        let result = await outcome(of: FakeRobot.expired, credentials: credentials, policy: policy)
+        let result = await outcome(
+            of: FakeRobot.expired, credentials: credentials, policy: policy, engine: engine
+        )
         guard case .certificateRejected(.expired) = result.failure else {
             Issue.record("期限切れとして扱われていない: \(String(describing: result.failure))")
             return
@@ -213,10 +255,12 @@ struct FakeRobotTests {
         try await settle()
     }
 
-    @Test("期限切れでも、指紋の一致を条件に許可すればつながる")
-    func expiredAllowed() async throws {
+    @Test("期限切れでも、指紋の一致を条件に許可すればつながる", arguments: TLSEngine.allCases)
+    func expiredAllowed(engine: TLSEngine) async throws {
         let policy = try await pinnedPolicy(for: FakeRobot.expired, allowsExpired: true)
-        let result = await outcome(of: FakeRobot.expired, credentials: credentials, policy: policy)
+        let result = await outcome(
+            of: FakeRobot.expired, credentials: credentials, policy: policy, engine: engine
+        )
         #expect(result.failure == nil)
         #expect(result.stages == ["secured", "loggedIn"])
         try await settle()
@@ -245,6 +289,16 @@ struct FakeRobotTests {
         let policy = CertificatePolicy(mode: .pinned(fingerprint: "", allowsExpired: false))
         let result = await outcome(of: FakeRobot.closed, credentials: credentials, policy: policy)
         #expect(result.failure == .connectionRefused)
+    }
+
+    /// 192.0.2.0/24 は文書用のアドレスで、どこにも存在しない。
+    @Test("どこにもいない相手は「返事がない」とし、暗号化の問題と取り違えない", arguments: TLSEngine.allCases)
+    func nobodyThere(engine: TLSEngine) async {
+        let policy = CertificatePolicy(mode: .pinned(fingerprint: "", allowsExpired: false))
+        let result = await outcome(
+            of: RobotEndpoint(host: "192.0.2.1"), credentials: credentials, policy: policy, engine: engine
+        )
+        #expect(result.failure == .noResponse)
     }
 
     @Test("突然切れたら、切断として伝える")

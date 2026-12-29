@@ -73,22 +73,37 @@ final class AppModel {
         if profile.isDemo {
             records.loadSamples(missions: DemoSamples.missions(), battery: DemoSamples.battery())
         }
-        session = RobotSession(
-            profile: profile,
-            records: records,
-            makeLink: { try Self.makeLink(for: $0) },
-            onUpdate: { [weak self] in self?.sessionDidUpdate($0) }
-        )
+        session = RobotSession(profile: profile, records: records, services: .init(
+            makeLink: { try await Self.makeLink(for: $0) },
+            locate: { await Self.locate($0) },
+            didUpdate: { [weak self] in self?.sessionDidUpdate($0) },
+            didChangeProfile: { [weak self] in self?.store($0) }
+        ))
     }
 
-    private static func makeLink(for profile: RobotProfile) throws -> any RobotLink {
+    private static func makeLink(for profile: RobotProfile) async throws -> any RobotLink {
         if profile.isDemo { return DemoLink() }
-        guard let secret = try KeychainStore.load(for: profile.id) else {
+        guard let secret = try await KeychainStore.load(for: profile.id) else {
             throw ConnectionFailure.other("認証情報が見つかりません。登録し直してください")
         }
         return RobotConnection(
-            endpoint: profile.endpoint, credentials: secret.credentials, policy: secret.policy
+            endpoint: profile.endpoint,
+            credentials: secret.credentials,
+            policy: secret.policy,
+            engine: profile.tlsEngine ?? .modern
         )
+    }
+
+    private static func locate(_ profile: RobotProfile) async -> String? {
+        guard !profile.isDemo, let secret = try? await KeychainStore.load(for: profile.id) else { return nil }
+        return await LocalNetworkScanner.locate(blid: secret.credentials.blid)?.address
+    }
+
+    /// 接続中にわかった変更を保存する。接続はそのまま続ける。
+    private func store(_ profile: RobotProfile) {
+        guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else { return }
+        profiles[index] = profile
+        saveProfiles()
     }
 
     func select(_ profile: RobotProfile) async {
@@ -117,7 +132,7 @@ final class AppModel {
     // MARK: 登録の追加・変更・削除
 
     func add(_ profile: RobotProfile, secret: RobotSecret) async throws {
-        try KeychainStore.save(secret, for: profile.id)
+        try await KeychainStore.save(secret, for: profile.id)
         profiles.append(profile)
         saveProfiles()
         await select(profile)
@@ -134,12 +149,12 @@ final class AppModel {
     }
 
     func replaceSecret(_ secret: RobotSecret, for id: UUID) async throws {
-        try KeychainStore.save(secret, for: id)
+        try await KeychainStore.save(secret, for: id)
         if session?.profile.id == id, canConnect { await session?.reconnect() }
     }
 
     func remove(_ profile: RobotProfile) async throws {
-        try KeychainStore.delete(for: profile.id)
+        try await KeychainStore.delete(for: profile.id)
         if session?.profile.id == profile.id {
             await session?.deactivate()
             session = nil

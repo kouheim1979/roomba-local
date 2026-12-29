@@ -102,6 +102,13 @@ private struct RobotDashboard: View {
         if let failure = session.failure {
             ConnectionProblemCard(session: session, failure: failure)
         }
+        if session.didFollowAddressChange {
+            NoticeCard(
+                title: "IPアドレスの変更に合わせました",
+                message: "ルンバのIPアドレスが変わっていたため、登録を書き換えました。証明書で同じ本体だと確かめています。ルーターの設定でアドレスを固定しておくと、次から探す手間がなくなります。",
+                systemImage: "arrow.triangle.branch"
+            )
+        }
         if session.isOnline {
             if let mission = session.state.mission,
                let problem = ErrorCatalog.problem(for: mission.errorCode) {
