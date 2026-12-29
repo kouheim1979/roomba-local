@@ -13,7 +13,15 @@ fakes="$output/logs/fake-kit-$target"
 mkdir -p "$output/logs"
 
 rm -rf "$fakes"
-trap 'xargs kill <"$fakes/pids" 2>/dev/null || true' EXIT
+finish() {
+  local status=$?
+  xargs kill <"$fakes/pids" 2>/dev/null || true
+  if [ "$status" -ne 0 ]; then
+    echo "--- 疑似ルンバの記録 ---"
+    tail -n 60 "$fakes"/*.log
+  fi
+}
+trap finish EXIT
 "$root/Tools/start_fake_robots.sh" "$port" "$fakes"
 
 case "$target" in

@@ -8,58 +8,50 @@ concurrency:
   group: dev-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  probe:
-    name: 画面が固まる原因を調べる（${{ matrix.runner }}）
+  dev:
+    name: 確認（${{ matrix.runner }}）
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-26-intel]
-    timeout-minutes: 40
+        runner: [macos-26-intel, macos-26]
+    timeout-minutes: 60
     env:
       OUTPUT: ${{ github.workspace }}/output
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: アプリのビルド
+      - name: 環境
         run: |
-          mkdir -p "$OUTPUT/logs/samples" "$OUTPUT/screenshots" "$OUTPUT/logs/fakes"
-          xcodebuild build-for-testing -project RoombaLocal.xcodeproj -scheme RoombaLocal -destination "generic/platform=iOS Simulator" -derivedDataPath "$OUTPUT/derived-ui" >"$OUTPUT/logs/app-build.log" 2>&1 || { grep -E "error:" "$OUTPUT/logs/app-build.log" | sort -u | head -n 60; exit 1; }
-      - name: 互換方式の試験を、画面の処理を記録しながら行う
-        run: |
-          sudo ifconfig lo0 alias 127.0.0.3 up
-          nohup python3 Tools/fake_roomba.py --label only-sha256 --bind 127.0.0.3 --ciphers AES128-SHA256 --home-pressed --speed 3 >"$OUTPUT/logs/fakes/only.log" 2>&1 &
-          sleep 5
-          device="$(Tools/pick_simulator.sh)"
-          export TEST_RUNNER_FAKE_ROOMBA_AVAILABLE=1 TEST_RUNNER_SCREENSHOT_DIR="$OUTPUT/screenshots"
-          ( while true; do pid="$(pgrep -x RoombaLocal | head -1)"; if [ -n "$pid" ]; then now="$(date -u +%H%M%S)"; sudo sample "$pid" 1 20 -mayDie -file "$OUTPUT/logs/samples/$now.txt" >/dev/null 2>&1; fi; sleep 2; done ) &
-          sampler=$!
-          status=0
-          xcodebuild test-without-building -project RoombaLocal.xcodeproj -scheme RoombaLocal -destination "id=$device" -derivedDataPath "$OUTPUT/derived-ui" -parallel-testing-enabled NO -only-testing:RoombaLocalUITests/FakeRobotFlowTests/testRobotThatNeedsLegacyEngine >"$OUTPUT/logs/ui.log" 2>&1 || status=$?
-          kill $sampler || true
-          echo "終了 $status"
-          grep -E "Test Case .*(passed|failed)|error:|画面の文字" "$OUTPUT/logs/ui.log" | sort -u | cut -c1-900 | head -20 || true
-          grep -E "^ +t = " "$OUTPUT/logs/ui.log" | tail -60 | cut -c1-200 || true
-          cat "$OUTPUT/logs/fakes/only.log"
-      - name: 記録をログに出す
+          sw_vers; xcodebuild -version; swift --version
+          mkdir -p "$OUTPUT/logs" "$OUTPUT/screenshots"
+      - name: iPhone用のビルド（署名なし）
+        run: Tools/build_ipa.sh "$OUTPUT"
+      - name: 通信部分の試験（macOS）
         if: ${{ !cancelled() }}
+        run: Tools/run_kit_tests.sh mac "$OUTPUT" | grep -vE "^\[C|started\.$"
+      - name: 画面の試験
+        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
         run: |
-          cd "$OUTPUT/logs/samples"
-          ls | wc -l
-          cat > /tmp/main.py <<'PY'
-          import pathlib, re, sys
-          for path in sorted(pathlib.Path(".").glob("*.txt")):
-              text = path.read_text(errors="replace")
-              start = text.find("com.apple.main-thread")
-              if start < 0: continue
-              block = text[text.rfind("\n", 0, start) + 1:]
-              end = re.search(r"\n    \d+ Thread_", block)
-              block = block[:end.start()] if end else block
-              print(f"===== {path.name}")
-              for line in block.splitlines()[:400]:
-                  print(line[:230].rstrip())
-          PY
-          python3 /tmp/main.py > /tmp/samples.txt; wc /tmp/samples.txt
-          echo "FILE-BEGIN samples.txt"; gzip -9 < /tmp/samples.txt | base64 -b 3000; echo; echo "FILE-END"
-          echo "FILE-BEGIN ui.log"; gzip -9 < "$OUTPUT/logs/ui.log" | base64 -b 3000; echo; echo "FILE-END"
+          device="$(Tools/pick_simulator.sh)"
+          xcrun simctl spawn "$device" log stream --level debug --style compact --predicate 'process == "RoombaLocal" AND subsystem IN {"com.apple.network", "com.apple.boringssl", "com.apple.securityd", "com.apple.coretls"}' >"$OUTPUT/logs/app-net.log" 2>&1 &
+          logger=$!
+          status=0
+          Tools/run_ui_tests.sh "$OUTPUT" || status=$?
+          kill $logger || true
+          echo "FILE-BEGIN app-net.log"; head -c 12000000 "$OUTPUT/logs/app-net.log" | gzip -9 | base64 -b 3000; echo; echo "FILE-END"
+          echo "FILE-BEGIN fakes.log"; tail -n 200 "$OUTPUT"/logs/fake-ui/*.log | gzip -9 | base64 -b 3000; echo; echo "FILE-END"
+          exit $status
+      - name: 通信部分の試験（シミュレーター）
+        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        run: Tools/run_kit_tests.sh simulator "$OUTPUT"
+      - name: 画面の画像（縮小してログに出す）
+        if: ${{ !cancelled() && matrix.runner != 'macos-26-intel' }}
+        run: |
+          cd "$OUTPUT/screenshots"
+          for f in *.png; do
+            [ -e "$f" ] || continue
+            sips -Z 1100 -s format jpeg -s formatOptions 55 "$f" --out /tmp/s.jpg >/dev/null
+            echo "SHOT-BEGIN $f"; base64 -b 3000 -i /tmp/s.jpg; echo; echo "SHOT-END"
+          done

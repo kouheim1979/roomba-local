@@ -304,7 +304,7 @@ final class EnrollmentModel {
         guard let secret else { return false }
         let name = displayName.trimmingCharacters(in: .whitespaces)
         do {
-            if var existing = Self.existingProfile(for: secret.credentials.blid, in: app) {
+            if var existing = await Self.existingProfile(for: secret.credentials.blid, in: app) {
                 try await app.replaceSecret(secret, for: existing.id)
                 existing.displayName = name.isEmpty ? existing.displayName : name
                 existing.host = host
@@ -330,11 +330,12 @@ final class EnrollmentModel {
         }
     }
 
-    private static func existingProfile(for blid: String, in app: AppModel) -> RobotProfile? {
-        app.profiles.first { profile in
-            let stored = try? KeychainStore.load(for: profile.id)
-            return stored?.credentials.blid.caseInsensitiveCompare(blid) == .orderedSame
+    private static func existingProfile(for blid: String, in app: AppModel) async -> RobotProfile? {
+        for profile in app.profiles {
+            let stored = try? await KeychainStore.load(for: profile.id)
+            if stored?.credentials.blid.caseInsensitiveCompare(blid) == .orderedSame { return profile }
         }
+        return nil
     }
 
     // MARK: 共通

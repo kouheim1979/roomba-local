@@ -5,6 +5,8 @@ import Security
 ///
 /// この端末の中だけに保存し、iCloudキーチェーンやバックアップでは持ち出さない。
 /// 初回のロック解除後なら読めるため、Siriショートカットからも使える。
+///
+/// 読み書きには時間がかかることがあるので、画面の処理とは別の場所で行う。
 enum KeychainStore {
     struct Failure: LocalizedError {
         let status: OSStatus
@@ -26,7 +28,7 @@ enum KeychainStore {
         ]
     }
 
-    static func save(_ secret: RobotSecret, for id: UUID) throws {
+    @concurrent static func save(_ secret: RobotSecret, for id: UUID) async throws {
         let data = try JSONEncoder().encode(secret)
         let changes: [CFString: Any] = [
             kSecValueData: data,
@@ -40,7 +42,7 @@ enum KeychainStore {
         guard status == errSecSuccess else { throw Failure(status: status) }
     }
 
-    static func load(for id: UUID) throws -> RobotSecret? {
+    @concurrent static func load(for id: UUID) async throws -> RobotSecret? {
         var item = query(for: id)
         item[kSecReturnData] = true
         item[kSecMatchLimit] = kSecMatchLimitOne
@@ -53,7 +55,7 @@ enum KeychainStore {
         return try JSONDecoder().decode(RobotSecret.self, from: data)
     }
 
-    static func delete(for id: UUID) throws {
+    @concurrent static func delete(for id: UUID) async throws {
         let status = SecItemDelete(query(for: id) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw Failure(status: status)

@@ -50,7 +50,7 @@ final class RobotSession {
 
     /// 外とのやりとり。実機とデモで入れ替える。
     struct Services {
-        var makeLink: @MainActor (RobotProfile) throws -> any RobotLink
+        var makeLink: @MainActor (RobotProfile) async throws -> any RobotLink
         /// 本体のいまのIPアドレスを探す。見つからなければ nil。
         var locate: @MainActor (RobotProfile) async -> String?
         /// 状態を受信するたびに呼ぶ。
@@ -209,12 +209,14 @@ final class RobotSession {
 
         let connection: any RobotLink
         do {
-            connection = try services.makeLink(target)
+            connection = try await services.makeLink(target)
         } catch let failure as ConnectionFailure {
             return (failure, nil)
         } catch {
             return (.other(error.localizedDescription), nil)
         }
+        // 認証情報を読んでいる間に止められていたら、つながない。
+        if Task.isCancelled { return (nil, nil) }
         self.connection = connection
         connectionCount += 1
         let number = connectionCount

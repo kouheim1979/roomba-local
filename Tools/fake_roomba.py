@@ -322,6 +322,7 @@ class FakeRoomba:
 
     def __init__(self, options: argparse.Namespace) -> None:
         self.options = options
+        self.started_at = time.monotonic()
         self.model = RobotModel(
             blid=options.blid,
             name=options.name,
@@ -344,7 +345,8 @@ class FakeRoomba:
 
     def log(self, text: str) -> None:
         """試験ログ。識別子・パスワード・アドレスは出力しない。"""
-        print(f"[fake-roomba:{self.options.label}] {text}", flush=True)
+        elapsed = time.monotonic() - self.started_at
+        print(f"[fake-roomba:{self.options.label} {elapsed:7.2f}秒] {text}", flush=True)
 
     async def pause(self, seconds: float) -> None:
         await asyncio.sleep(seconds / self.model.speed)
@@ -445,6 +447,7 @@ class FakeRoomba:
             raw_writer.close()
             return
         self.occupied = True
+        self.log("接続を受け付けました")
         await self.stop_listening()
         tasks: list[asyncio.Task] = []
         try:
