@@ -57,7 +57,7 @@ private struct CleanButtonStyle: ButtonStyle {
             .background {
                 Circle().fill(
                     isEnabled || isMoving
-                        ? AnyShapeStyle(Color.accentColor.gradient)
+                        ? AnyShapeStyle(Color(.brand).gradient)
                         : AnyShapeStyle(Color(.tertiarySystemFill))
                 )
             }
@@ -83,7 +83,7 @@ private struct SweepRing: View {
                         .truncatingRemainder(dividingBy: 2.4) / 2.4
                     Circle()
                         .trim(from: 0, to: 0.28)
-                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .stroke(Color(.brand), style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(turn * 360))
                 }
             }

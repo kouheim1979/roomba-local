@@ -31,6 +31,14 @@ final class FakeRobotFlowTests: ScreenTestCase {
         waitForText(containing: "オンライン", timeout: 60)
     }
 
+    /// 通信診断を実行し、終わるまで待つ。
+    private func runDiagnostics() {
+        openTab("通信診断")
+        button("runDiagnostics").tap()
+        waitForText(containing: "を受信しました", timeout: 120)
+        waitUntilEnabled(button("runDiagnostics"), timeout: 60)
+    }
+
     func testEnrollOperateAndReconnect() throws {
         try XCTSkipUnless(isAvailable, "疑似ルンバを起動していない")
 
@@ -58,14 +66,14 @@ final class FakeRobotFlowTests: ScreenTestCase {
         button("dockButton").tap()
         waitForText(containing: "ホームへ帰還：動作を確認しました", timeout: 60)
 
-        // 通信診断。
-        openTab("通信診断")
-        button("runDiagnostics").tap()
-        waitForText(containing: "診断結果を共有", timeout: 120)
+        runDiagnostics()
         waitForText(containing: "暗号化通信を確立できました", timeout: 30)
         waitForText(containing: "認証を通りました", timeout: 30)
-        waitForText(containing: "を受信しました", timeout: 30)
         capture("疑似ルンバ-通信診断")
+        app.swipeUp()
+        waitForText(containing: "直前の操作が動作に反映されました", timeout: 30)
+        waitForText(containing: "診断結果を共有", timeout: 30)
+        capture("疑似ルンバ-通信診断の続き")
 
         // 予定を本体に書き込み、読み返しで一致すること。
         openTab("ホーム")
@@ -108,9 +116,7 @@ final class FakeRobotFlowTests: ScreenTestCase {
         beginEnrollment(host: "127.0.0.3")
         finishEnrollment()
 
-        openTab("通信診断")
-        button("runDiagnostics").tap()
-        waitForText(containing: "診断結果を共有", timeout: 120)
+        runDiagnostics()
         waitForText(containing: "AES_128_CBC_SHA256（互換方式）", timeout: 30)
         capture("互換方式-通信診断")
     }

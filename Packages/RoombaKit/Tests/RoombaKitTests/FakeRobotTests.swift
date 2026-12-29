@@ -38,9 +38,9 @@ enum FakeRobot {
 struct FakeRobotTests {
     private let credentials = RobotCredentials(blid: TestData.blid, password: TestData.password)
 
-    /// 前の接続の後片づけが終わるのを待つ。
+    /// 相手が前の接続を片づけ、次を受け付けるようになるのを待つ。
     private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(400))
+        try await Task.sleep(for: .milliseconds(1500))
     }
 
     private func pinnedPolicy(

@@ -48,6 +48,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: Tools/run_ui_tests.sh "$OUTPUT"
 
+      - name: 端末の外観をダークにしたとき（撮影だけ）
+        if: ${{ !cancelled() && github.ref_name == 'ci-dev' }}
+        run: |
+          xcrun simctl ui booted appearance dark; sleep 2
+          xcrun simctl launch booted local.roomba.controller -demo -AppleLanguages "(ja)"; sleep 15
+          xcrun simctl io booted screenshot "$OUTPUT/screenshots/90-端末をダークに.png"
+          xcrun simctl ui booted appearance light
+          plutil -p "$(find "$OUTPUT/derived-ui/Build/Products" -maxdepth 2 -name RoombaLocal.app | head -1)/Info.plist" | grep -i accent || echo "NSAccentColorName なし"
+
       - name: 画面の画像（縮小してログに出す）
         if: ${{ !cancelled() && github.ref_name == 'ci-dev' }}
         run: |

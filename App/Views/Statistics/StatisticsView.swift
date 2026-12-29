@@ -207,14 +207,14 @@ private struct BatteryChartSection: View {
                 series: .value("区間", point.run)
             )
             .interpolationMethod(.monotone)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(Color(.brand))
             if points.count < 60 {
                 PointMark(
                     x: .value("時刻", point.sample.date),
                     y: .value("電池残量", point.sample.percent)
                 )
                 .symbolSize(18)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Color(.brand))
             }
         }
         .chartYScale(domain: 0...100)

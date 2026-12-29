@@ -35,12 +35,14 @@ final class DemoScreenTests: ScreenTestCase {
         capture("06-設定")
     }
 
+    /// 端末の設定に関係なく、アプリの「外観」をダークにして確かめる。
     func testDarkMode() {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        app.launchArguments.append("-demo")
+        app.launchArguments += ["-demo", "-appearance", "dark"]
         app.launch()
         waitForText(containing: "オンライン", timeout: 60)
-        capture("07-ダークモード")
+        capture("07-ダークモード-ホーム")
+        openTab("統計")
+        waitForText(containing: "累積清掃時間", timeout: 30)
+        capture("08-ダークモード-統計")
     }
 }
